@@ -221,6 +221,12 @@ def is_recipe_eligible(recall_result, acknowledge_incomplete=False):
     if status in ("POSSIBLE_MATCH", "RECALLED"):
         return False
 
+    if (
+        recall_result.get("fda_retrieval_failed")
+        and recall_result.get("usda_retrieval_failed")
+    ):
+        return False
+
     if check_status == "COMPLETE":
         return status in ("CLEAR", "NO_MATCH")
 

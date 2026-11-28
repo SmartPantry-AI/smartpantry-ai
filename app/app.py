@@ -26,7 +26,7 @@ import requests
 
 from modules.image_recognition import recognize_food
 import tempfile
-from datetime import date
+from datetime import date, datetime, timezone
 
 from modules.storage_guidance import (
     adapt_pantry_item,
@@ -40,7 +40,8 @@ from modules.recall_checker import (
     get_fda_recalls,
     get_usda_recalls,
     match_recall_to_product,
-    build_pantry_recall_fingerprint
+    build_pantry_recall_fingerprint,
+    is_recall_screening_current,
 )
 
 from modules.recipe_recommender import (
@@ -49,8 +50,11 @@ from modules.recipe_recommender import (
     convert_spoonacular_recipe,
     rank_recipes,
     ingredients_match,
-    recipes as sample_recipes,
-    pantry as sample_pantry,
+    build_ingredient_recall_results,
+    filter_pantry_by_recall_status,
+    canonical_ingredient_name,
+    evaluate_recipe_priority,
+    filter_pantry_by_recipe_eligibility,
 )
 
 from modules.ai_assistant import (
@@ -2444,56 +2448,173 @@ if selected_page == "🍳 Recipes":
         "Discover recipe ideas using ingredients already in your pantry."
     )
 
+    pantry_items = load_user_pantry(
+        st.session_state.supabase_client
+    )
+
+    screening = st.session_state.get(
+        "pantry_recall_screening"
+    )
+
+    screening_current = is_recall_screening_current(
+        screening, pantry_items
+    )
+
+    acknowledge_incomplete = False
+    ingredient_recall_results = {}
+    item_priority_results = {}
+    eligible_pantry_items = []
+
+    if not pantry_items:
+        st.info(
+            "Add ingredients to your pantry to discover recipes."
+        )
+
+    elif not screening_current:
+        st.warning(
+            "Current recall screening is required. "
+            "Visit Food Safety to screen your pantry."
+        )
+
+    else:
+        st.info(
+            "Your pantry has been screened using available "
+            "FDA and USDA recall data. Recipe recommendations "
+            "exclude pantry batches with detected recall concerns. "
+            "Recall screening does not guarantee food safety."
+        )
+
+        if screening.get("usda_retrieval_failed"):
+            st.warning(
+                "Some USDA recall data could not be retrieved."
+            )
+
+        if screening.get("fda_searches_failed", 0) > 0:
+            st.warning(
+                "Some FDA recall searches could not be completed."
+            )
+
+        if (
+            screening.get("usda_retrieval_failed")
+            or screening.get("fda_searches_failed", 0) > 0
+        ):
+            st.caption(
+                "Recommendations use available screening results. "
+                "Pantry batches affected by retrieval problems "
+                "from both sources are excluded."
+            )
+
+        acknowledge_incomplete = st.checkbox(
+            "I understand that recall screening is limited "
+            "to available data.",
+            key=f"recipe_ack_{screening['screened_at']}"
+        )
+
+        item_recall_results = screening.get(
+            "item_recall_results", {}
+        )
+
+        item_priority_results = {
+            item["id"]: evaluate_recipe_priority(
+                item,
+                as_of=date.today()
+            )
+            for item in pantry_items
+        }
+
+        ingredient_recall_results = build_ingredient_recall_results(
+            pantry_items,
+            item_recall_results,
+            item_priority_results=item_priority_results
+        )
+
+        eligible_pantry_items = filter_pantry_by_recipe_eligibility(
+            pantry_items,
+            item_recall_results,
+            item_priority_results,
+            acknowledge_incomplete=acknowledge_incomplete
+        )
+
+        screened_eligible_items = filter_pantry_by_recipe_eligibility(
+            pantry_items,
+            item_recall_results,
+            item_priority_results,
+            acknowledge_incomplete=True
+        )
+
+        eligible_item_ids = {
+            item["id"] for item in screened_eligible_items
+        }
+
+        excluded_pantry_items = [
+            item
+            for item in pantry_items
+            if item["id"] not in eligible_item_ids
+        ]
+
+        if excluded_pantry_items:
+            st.warning(
+                "The following pantry batches are excluded "
+                "from recipe recommendations."
+            )
+
+            for item in excluded_pantry_items:
+                st.write(
+                    f"**{item['name']}** | "
+                    f"Brand: {item.get('brand') or 'Unknown'} | "
+                    f"UPC: {item.get('upc') or 'Unknown'} | "
+                    f"Lot: {item.get('lot_code') or 'Unknown'} | "
+                    f"Batch ID: {item['id']}"
+                )
+
+                priority_result = item_priority_results.get(item["id"])
+
+                if priority_result is None:
+                    st.caption("Storage evaluation unavailable.")
+
+                else:
+                    if priority_result.get("package_date_passed"):
+                        st.caption("Package date has passed.")
+
+                    if priority_result.get("storage_range_exceeded"):
+                        st.caption("Supported storage range exceeded.")
+
+            st.caption(
+                "Batches may be excluded due to recall concerns, "
+                "insufficient screening results, ambiguous product "
+                "identities, passed package dates, or exceeded "
+                "supported storage ranges."
+            )
+
+        if acknowledge_incomplete and not eligible_pantry_items:
+            st.warning(
+                "No pantry ingredients currently meet "
+                "the recipe eligibility requirements."
+            )
+
     if st.button(
         "🍽️ Find Recipes",
         type="primary",
-        use_container_width=True
-    ):
-        st.caption(
-            "Recipe suggestions are based on your pantry ingredients. "
-            "For additional peace of mind, you can check available "
-            "recall information on the Food Safety page."
+        use_container_width=True,
+        disabled=not (
+            screening_current
+            and acknowledge_incomplete
+            and eligible_pantry_items
         )
+    ):
+        
 
         st.subheader("🥗 Recipes for Your Pantry")
         st.caption(
-            "Discover up to five recipes from Spoonacular, "
-            "ranked using your saved pantry ingredients."
+            "Discover recipe ideas from Spoonacular using "
+            "eligible pantry ingredients, ranked by pantry "
+            "coverage and use-soon priority."
         )
 
-        pantry_items = load_user_pantry(st.session_state.supabase_client)
-
-        from datetime import date
-
-        for item in pantry_items:
-            expiration_date = item.get("expiration_date")
-
-            if expiration_date:
-                expiration = date.fromisoformat(expiration_date)
-                item["days_until_expiration"] = (
-                    expiration - date.today()
-                ).days
-            else:
-                item["days_until_expiration"] = None
-
-        screening = st.session_state.get("pantry_recall_screening")
-
-        if screening is None:
-            st.warning(
-                "Your pantry has not been screened for recalls in this session. "
-                "Visit Food Safety to run a check."
-            )
-        else:
-            st.info(
-                "Latest pantry screening: "
-                f"{screening['usda_records_checked']} USDA records and "
-                f"{screening['fda_records_checked']} FDA records reviewed. "
-                "Screening remains incomplete."
-            )
 
         ingredient_names = sorted({
-            item["name"].strip()
-            for item in pantry_items
+            canonical_ingredient_name(item["name"])
+            for item in eligible_pantry_items
             if item.get("name") and item["name"].strip()
         })
 
@@ -2511,12 +2632,40 @@ if selected_page == "🍳 Recipes":
                     for recipe in spoonacular_results
                 ]
 
-                ranked_recipes = rank_recipes(
+                ranked_recipes = rank_recall_checked_recipes(
                     live_recipes,
                     pantry_items,
-                    0.60,
-                    0.40
+                    ingredient_recall_results,
+                    pantry_weight=0.60,
+                    expiration_weight=0.40,
+                    acknowledge_incomplete=acknowledge_incomplete,
+                    item_recall_results=item_recall_results,
+                    item_priority_results=item_priority_results
                 )
+
+                excluded_recipe_count = (
+                    len(live_recipes) - len(ranked_recipes)
+                )
+
+                if not live_recipes:
+                    st.info(
+                        "No recipes were found using your "
+                        "eligible pantry ingredients."
+                    )
+
+                elif not ranked_recipes:
+                    st.warning(
+                        "None of the returned recipes meet "
+                        "the current recall and storage "
+                        "eligibility requirements."
+                    )
+
+                elif excluded_recipe_count > 0:
+                    st.caption(
+                        f"{excluded_recipe_count} returned recipe(s) "
+                        "did not meet the recall and storage "
+                        "eligibility requirements."
+                    )
 
             except (ValueError, requests.RequestException):
                 st.error(
@@ -2532,7 +2681,7 @@ if selected_page == "🍳 Recipes":
                 for ingredient in recipe["ingredients"]
                 if any(
                     ingredients_match(item["name"], ingredient)
-                    for item in pantry_items
+                    for item in eligible_pantry_items
                 )
             ]
 
@@ -2541,14 +2690,23 @@ if selected_page == "🍳 Recipes":
                 for ingredient in recipe["ingredients"]
                 if not any(
                     ingredients_match(item["name"], ingredient)
-                    for item in pantry_items
+                    for item in eligible_pantry_items
+                )
+            ]
+
+            recipe_eligible_batches = [
+                item
+                for item in eligible_pantry_items
+                if any(
+                    ingredients_match(item["name"], ingredient)
+                    for ingredient in recipe["ingredients"]
                 )
             ]
 
             with st.container(border=True):
                 st.write(f"**{index}. {recipe['name']}**")
 
-                st.caption(f"Pantry match score: {recipe['score']:.1f}")
+                st.caption(f"Recommendation score: {recipe['score']:.1f}/100")
 
                 st.write(
                     f"🥕 Ingredients available: {recipe['available_count']}"
@@ -2558,23 +2716,42 @@ if selected_page == "🍳 Recipes":
                     f"🛒 Ingredients missing: {recipe['missing_count']}"
                 )
 
-            if available_ingredients:
-                st.caption(
-                    "✅ In your pantry: "
-                    + ", ".join(available_ingredients)
-                )
+                if recipe_eligible_batches:
+                    st.write("**Eligible pantry batches:**")
 
-            if missing_ingredients:
-                st.caption(
-                    "🛒 You'll need: "
-                    + ", ".join(missing_ingredients)
-                )
+                    for item in recipe_eligible_batches:
+                        st.caption(
+                            f"{item['name']} | "
+                            f"Brand: {item.get('brand') or 'Unknown'} | "
+                            f"UPC: {item.get('upc') or 'Unknown'} | "
+                            f"Lot: {item.get('lot_code') or 'Unknown'} | "
+                            f"Batch ID: {item['id']}"
+                        )
+
+                    st.caption(
+                        "Use only the listed eligible pantry batches. "
+                        "Recall screening does not guarantee food safety."
+                    )
+
+                if available_ingredients:
+                    st.caption(
+                        "✅ In your pantry: "
+                        + ", ".join(available_ingredients)
+                    )
+
+                if missing_ingredients:
+                    st.caption(
+                        "🛒 You'll need: "
+                        + ", ".join(missing_ingredients)
+                    )
 
 
         st.caption(
-            "Recipes are retrieved from Spoonacular and ranked using your pantry "
-            "ingredients and available expiration dates. "
-            "Recall screening is separate and may be incomplete."
+            "Recipes are retrieved from Spoonacular and ranked "
+            "using eligible pantry batches, package dates, and "
+            "supported storage reminders. Recommendations use "
+            "available FDA and USDA recall data. Recall screening "
+            "and storage reminders do not guarantee food safety."
         )
 
 if selected_page == "🍡 Mochi AI":

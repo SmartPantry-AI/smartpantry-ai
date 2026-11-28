@@ -6,6 +6,14 @@ import requests
 from dotenv import load_dotenv
 from modules.recall_checker import is_recipe_eligible
 
+from datetime import date
+
+from modules.storage_guidance import (
+    adapt_pantry_item,
+    evaluate_foodkeeper,
+    evaluate_leftovers,
+)
+
 load_dotenv(".env")
 
 spoonacular_api_key = os.getenv("SPOONACULAR_API_KEY")
@@ -49,7 +57,14 @@ ingredient_aliases = {
     "brown rice": "rice",
     "basmati rice": "rice",
     "regular rice": "rice",
-    "jasmine rice": "rice"
+    "jasmine rice": "rice",
+    "carrots": "carrot",
+    "onions": "onion",
+    "garlic clove": "garlic",
+    "garlic cloves": "garlic",
+    "tomatoes": "tomato",
+    "bay leaves": "bay leaf",
+    "asparagus spears": "asparagus",
 }
 
 def convert_spoonacular_recipe(recipe):
@@ -78,61 +93,22 @@ def convert_spoonacular_recipe(recipe):
         "ingredients": ingredients
     }
 
+def canonical_ingredient_name(name):
+    """Resolve an ingredient to its supported canonical name."""
+
+    cleaned_name = normalize_ingredient_name(name)
+
+    return ingredient_aliases.get(
+        cleaned_name, cleaned_name
+    )
+
+
 def ingredients_match(pantry_name, recipe_name):
-    cleaned_pantry_name = normalize_ingredient_name(pantry_name)
-    cleaned_recipe_name = normalize_ingredient_name(recipe_name)
-
-    if cleaned_pantry_name == cleaned_recipe_name:
-        return True
-
-    if cleaned_recipe_name in ingredient_aliases:
-        alias_name = ingredient_aliases[cleaned_recipe_name]
-
-        if alias_name == cleaned_pantry_name:
-            return True
-
-    return False
+    return (
+        canonical_ingredient_name(pantry_name)
+        == canonical_ingredient_name(recipe_name)
+    )
     
-
-pantry = [
-    {
-        "name" : "chicken breast",
-        "quantity" : 2,
-        "unit" : "pieces",
-        "days_until_expiration" : 2
-    },
-    {
-        "name" : "spinach",
-        "quantity" : 1,
-        "unit" : "bag",
-        "days_until_expiration" : 1
-    },
-    {
-        "name" : "rice",
-        "quantity" : 2,
-        "unit" : "cups",
-        "days_until_expiration" : 30
-    }
-]
-
-recipes = [
-    {
-        "name": "Chicken Rice Bowl",
-        "ingredients": [
-            "chicken breast",
-            "rice"
-        ]
-    },
-    {
-        "name": "Chicken Spinach Rice Bowl",
-        "ingredients": [
-            "chicken breast",
-            "spinach",
-            "rice",
-            "garlic"
-        ]
-    }
-]
 
 def get_pantry_names(pantry):
     pantry_names = []
@@ -141,9 +117,110 @@ def get_pantry_names(pantry):
         pantry_names.append(item["name"])
     return pantry_names
 
+def parse_recipe_priority_date(value):
+    """Parse a pantry priority date without guessing invalid values."""
+    if type(value) is date:
+        return value
+
+    if not isinstance(value, str):
+        return None
+
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def evaluate_recipe_priority(pantry_item, *, as_of):
+    """Combine package dates and supported storage reminders."""
+    package_date = parse_recipe_priority_date(
+        pantry_item.get("expiration_date")
+    )
+
+    storage_item = adapt_pantry_item(pantry_item)
+
+    foodkeeper_result = evaluate_foodkeeper(
+        storage_item, as_of=as_of
+    )
+
+    leftovers_result = evaluate_leftovers(
+        storage_item, as_of=as_of
+    )
+
+    candidates = []
+
+    if package_date is not None:
+        candidates.append((package_date, "Package date"))
+
+    for result in (foodkeeper_result, leftovers_result):
+        reminder_date = parse_recipe_priority_date(
+            result.get("recommended_use_date")
+        )
+
+        if reminder_date is not None and result.get("source"):
+            candidates.append(
+                (reminder_date, result["source"])
+            )
+
+    storage_range_exceeded = False
+
+    for result in (foodkeeper_result, leftovers_result):
+        range_end_date = parse_recipe_priority_date(
+            result.get("storage_range_end_date")
+        )
+
+        if (
+            range_end_date is not None
+            and result.get("source")
+            and range_end_date < as_of
+        ):
+            storage_range_exceeded = True
+
+    priority_date = None
+    priority_source = None
+    days_remaining = None
+
+    if candidates:
+        priority_date, priority_source = min(
+            candidates, key=lambda candidate: candidate[0]
+        )
+
+        days_remaining = (priority_date - as_of).days
+
+    return {
+        "priority_date": (
+            priority_date.isoformat()
+            if priority_date is not None
+            else None
+        ),
+        "priority_source": priority_source,
+        "days_until_expiration": days_remaining,
+        "package_date_passed": (
+            package_date is not None
+            and package_date < as_of
+        ),
+        "storage_range_exceeded": storage_range_exceeded,
+        "foodkeeper_result": foodkeeper_result,
+        "leftovers_result": leftovers_result,
+    }
+
+def is_storage_eligible_for_recipe(priority_result):
+    """Apply date-based restrictions to recipe recommendations."""
+    if priority_result.get("package_date_passed"):
+        return False
+
+    if priority_result.get("storage_range_exceeded"):
+        return False
+
+    return True
+
 
 def get_expiration_points(days_until_expiration):
-    if days_until_expiration <= 1:
+    if days_until_expiration is None:
+        return 0
+    elif days_until_expiration < 0:
+        return 0
+    elif days_until_expiration <= 1:
         return 3
     elif days_until_expiration <= 3:
         return 2
@@ -185,19 +262,15 @@ def check_recipe_ingredients(recipe, pantry_names):
 def calculate_recipe_expiration_score(recipe, pantry):
     expiration_score = 0
 
-    for ingredient in recipe["ingredients"]:
-        for item in pantry:
-            match_result = ingredients_match(
-                item["name"],
-                ingredient
-            )
+    for item in pantry:
+        if any(
+            ingredients_match(item["name"], ingredient)
+            for ingredient in recipe["ingredients"]
+        ):
+            days = item.get("days_until_expiration")
 
-            if match_result:
-                days = item.get("days_until_expiration")
+            expiration_score += get_expiration_points(days)
 
-                if days is not None:
-                    expiration_score += get_expiration_points(days)
-                       
     return expiration_score
 
 def calculate_pantry_coverage(available_count, total_ingredients):
@@ -317,6 +390,169 @@ def rank_recipes (
 
     return recipe_results
 
+def have_distinct_product_identities(first_item, second_item):
+    """Check whether pantry batches have distinct product identifiers."""
+
+    for field in ("upc", "brand"):
+        first_value = first_item.get(field)
+        second_value = second_item.get(field)
+
+        if (
+            isinstance(first_value, str)
+            and isinstance(second_value, str)
+            and first_value.strip()
+            and second_value.strip()
+        ):
+            return (
+                first_value.strip().casefold()
+                != second_value.strip().casefold()
+            )
+
+    return False
+
+def is_pantry_batch_recipe_eligible(
+    item,
+    pantry,
+    item_recall_results,
+    acknowledge_incomplete=False
+):
+    """Evaluate recipe eligibility for an individual pantry batch."""
+
+    result = item_recall_results.get(item["id"], {})
+
+    if not is_recipe_eligible(
+        result,
+        acknowledge_incomplete=acknowledge_incomplete
+    ):
+        return False
+
+    ingredient_name = canonical_ingredient_name(item["name"])
+
+    for other_item in pantry:
+        if other_item["id"] == item["id"]:
+            continue
+
+        if canonical_ingredient_name(other_item["name"]) != ingredient_name:
+            continue
+
+        other_result = item_recall_results.get(other_item["id"], {})
+
+        if not is_recipe_eligible(
+            other_result,
+            acknowledge_incomplete=acknowledge_incomplete
+        ):
+            if not have_distinct_product_identities(item, other_item):
+                return False
+
+    return True
+
+
+def build_ingredient_recall_results(
+    pantry,
+    item_recall_results,
+    *,
+    item_priority_results=None
+):
+    """Aggregate recall and optional storage eligibility by ingredient."""
+
+    ingredient_results = {}
+
+    if item_priority_results is not None:
+        eligible_pantry = filter_pantry_by_recipe_eligibility(
+            pantry,
+            item_recall_results,
+            item_priority_results,
+            acknowledge_incomplete=True
+        )
+    else:
+        eligible_pantry = filter_pantry_by_recall_status(
+            pantry,
+            item_recall_results,
+            acknowledge_incomplete=True
+        )
+
+    eligible_item_ids = {
+        item["id"] for item in eligible_pantry
+    }
+
+    for item in pantry:
+        name = canonical_ingredient_name(item["name"])
+
+        if name not in ingredient_results:
+            ingredient_results[name] = {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+
+        if item["id"] in eligible_item_ids:
+            ingredient_results[name]["status"] = "NO_MATCH"
+
+    return ingredient_results
+
+
+def filter_pantry_by_recall_status(
+    pantry,
+    item_recall_results,
+    acknowledge_incomplete=False
+):
+    """Return pantry batches eligible for recipe recommendations."""
+
+    return [
+        item
+        for item in pantry
+        if is_pantry_batch_recipe_eligible(
+            item,
+            pantry,
+            item_recall_results,
+            acknowledge_incomplete=acknowledge_incomplete
+        )
+    ]
+
+def filter_pantry_by_recipe_eligibility(
+    pantry,
+    item_recall_results,
+    item_priority_results,
+    acknowledge_incomplete=False
+):
+    """Return batches that meet recall and storage requirements."""
+
+    recall_eligible_pantry = filter_pantry_by_recall_status(
+        pantry,
+        item_recall_results,
+        acknowledge_incomplete=acknowledge_incomplete
+    )
+
+    return [
+        item
+        for item in recall_eligible_pantry
+        if item["id"] in item_priority_results
+        and is_storage_eligible_for_recipe(
+            item_priority_results[item["id"]]
+        )
+    ]
+
+def normalize_ingredient_recall_results(
+    recall_results,
+    acknowledge_incomplete=False
+):
+    """Normalize recall keys while preserving blocking results."""
+
+    normalized_recall_results = {}
+
+    for name, result in recall_results.items():
+        key = canonical_ingredient_name(name)
+
+        if key not in normalized_recall_results:
+            normalized_recall_results[key] = result
+
+        elif not is_recipe_eligible(
+            result,
+            acknowledge_incomplete=acknowledge_incomplete
+        ):
+            normalized_recall_results[key] = result
+
+    return normalized_recall_results
+
 def filter_recipes_by_recall_status(
     recipes,
     pantry,
@@ -326,6 +562,13 @@ def filter_recipes_by_recall_status(
     
     """Exclude recipes using pantry ingredients without verified recall clearance."""
     eligible_recipes = []
+
+    normalized_recall_results = (
+        normalize_ingredient_recall_results(
+            recall_results,
+            acknowledge_incomplete=acknowledge_incomplete
+        )
+    )
 
     for recipe in recipes:
         pantry_ingredients = [
@@ -339,7 +582,9 @@ def filter_recipes_by_recall_status(
 
         all_ingredients_clear = all(
             is_recipe_eligible(
-                recall_results.get(name, {}),
+                normalized_recall_results.get(
+                    canonical_ingredient_name(name), {}
+                ),
                 acknowledge_incomplete=acknowledge_incomplete
             )
             for name in pantry_ingredients
@@ -417,8 +662,21 @@ def rank_recall_checked_recipes(
     recall_results,
     pantry_weight=0.60,
     expiration_weight=0.40,
-    acknowledge_incomplete=False
+    acknowledge_incomplete=False,
+    *,
+    item_recall_results=None,
+    item_priority_results=None
 ):
+
+    if item_priority_results is not None and item_recall_results is None:
+        return []
+
+    if item_recall_results is not None:
+        recall_results = build_ingredient_recall_results(
+            pantry,
+            item_recall_results,
+            item_priority_results=item_priority_results
+        )
 
     eligible_recipes = filter_recipes_by_recall_status(
         recipes,
@@ -427,9 +685,54 @@ def rank_recall_checked_recipes(
         acknowledge_incomplete=acknowledge_incomplete
     )
 
+    if item_recall_results is not None:
+        if item_priority_results is not None:
+            eligible_pantry = filter_pantry_by_recipe_eligibility(
+                pantry,
+                item_recall_results,
+                item_priority_results,
+                acknowledge_incomplete=acknowledge_incomplete
+            )
+        else:
+            eligible_pantry = filter_pantry_by_recall_status(
+                pantry,
+                item_recall_results,
+                acknowledge_incomplete=acknowledge_incomplete
+            )
+
+    else:
+        normalized_recall_results = (
+            normalize_ingredient_recall_results(
+                recall_results,
+                acknowledge_incomplete=acknowledge_incomplete
+            )
+        )
+
+        eligible_pantry = [
+            item
+            for item in pantry
+            if is_recipe_eligible(
+                normalized_recall_results.get(
+                    canonical_ingredient_name(item["name"]), {}
+                ),
+                acknowledge_incomplete=acknowledge_incomplete
+            )
+        ]
+
+    if item_priority_results is not None:
+        eligible_pantry = [
+            {
+                **item,
+                "days_until_expiration": item_priority_results[
+                    item["id"]
+                ].get("days_until_expiration"),
+            }
+            for item in eligible_pantry
+        ]
+
     return rank_recipes(
         eligible_recipes,
-        pantry,
+        eligible_pantry,
         pantry_weight,
         expiration_weight
     )
@@ -451,63 +754,4 @@ def rank_spoonacular_recipes(
             pantry_weight,
             expiration_weight
         )
-
-if __name__ == "__main__":
-
-    pantry_weight = 0.60
-    expiration_weight = 0.40
-
-    ranked_recipes = rank_recipes(
-        recipes,
-        pantry,
-        pantry_weight,
-        expiration_weight
-    )
-
-    pantry_names = {item["name"] for item in pantry}
-    
-    total_expiration_points = calculate_total_expiration_points(pantry)
-
-    print("Total pantry expiration points:", total_expiration_points)
-
-
-
-    for recipe in recipes:
-        print("\nRecipe:", recipe["name"])
-
-        for ingredient in recipe["ingredients"]:
-            if ingredient in pantry_names:
-                print(ingredient, "- HAVE")
-            else:
-                print(ingredient, "- MISSING")            
-
-        (
-            available_count,
-            missing_count,
-            expiration_score,
-            expiration_coverage,
-            final_score,
-            pantry_coverage
-        ) = score_recipe(
-            recipe,
-            pantry,
-            pantry_weight,
-            expiration_weight
-        )
-            
-
-        print("Availble ingredients:", available_count)
-        print("Missing ingredients:", missing_count)
-        print("Pantry coverage:", pantry_coverage, "%")
-        print("Expiration score:", expiration_score)
-        print("Expiration coverage:", expiration_coverage, "%")
-        print("Final recipe score:", final_score)
-
-    print("\nSMARTPANTRY RECOMMENDATIONS")
-
-    rank = 1
-
-    for result in ranked_recipes:
-        print(rank, "-", result["name"], "-", result["score"])
-        rank = rank + 1
 

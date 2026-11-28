@@ -3,6 +3,7 @@ from modules.recall_checker import match_recall_to_product
 from modules.recall_checker import build_pantry_recall_fingerprint
 from modules.recall_checker import is_recall_screening_current
 from modules.recall_checker import get_usda_recalls
+from modules.recall_checker import is_recipe_eligible
 
 from datetime import datetime, timedelta, timezone
 
@@ -1675,6 +1676,55 @@ def test_usda_recalls_handles_empty_records(monkeypatch):
     assert result["records"] == []
     assert result["error"] is None
 
+
+def test_recipe_eligibility_blocks_both_source_failures():
+    result = {
+        "status": "NO_MATCH",
+        "check_status": "INCOMPLETE",
+        "fda_retrieval_failed": True,
+        "usda_retrieval_failed": True,
+    }
+
+    assert not is_recipe_eligible(
+        result,
+        acknowledge_incomplete=True
+    )
+
+def test_recipe_eligibility_with_fda_failure():
+    result = {
+        "status": "NO_MATCH",
+        "check_status": "INCOMPLETE",
+        "fda_retrieval_failed": True,
+        "usda_retrieval_failed": False,
+    }
+
+    assert not is_recipe_eligible(
+        result,
+        acknowledge_incomplete=False
+    )
+
+    assert is_recipe_eligible(
+        result,
+        acknowledge_incomplete=True
+    )
+
+def test_recipe_eligibility_with_usda_failure():
+    result = {
+        "status": "NO_MATCH",
+        "check_status": "INCOMPLETE",
+        "fda_retrieval_failed": False,
+        "usda_retrieval_failed": True,
+    }
+
+    assert not is_recipe_eligible(
+        result,
+        acknowledge_incomplete=False
+    )
+
+    assert is_recipe_eligible(
+        result,
+        acknowledge_incomplete=True
+    )
 
 
 
