@@ -618,21 +618,66 @@ These limitations define the current prototype scope and should not be interpret
 
 ## 11. Conclusion
 
-Phase 5 recall and recipe integration successfully demonstrated that SmartPantry AI can combine limited recall screening, source-supported storage guidance, ingredient normalization, and weighted recipe ranking.
+Phase 5 recall and recipe integration successfully demonstrated that SmartPantry AI can combine limited recall screening, source-supported storage guidance, batch-level eligibility, ingredient normalization, and weighted recipe ranking.
 
-Live application testing confirmed that:
+### 11.1 Validated Functionality
 
-- Pantry changes invalidate previous screening.
-- Detected recall concerns restrict affected batches.
+Live application testing and controlled automated testing collectively verified that:
+
+- Pantry changes invalidate previous screening eligibility when recall-relevant identities change.
+- Detected recall concerns restrict affected pantry batches.
+- Acknowledgment of incomplete screening does not override detected recall concerns.
+- Unresolved previous recall concerns remain restricted during subsequent limited or unsuccessful retrieval attempts within the same session.
+- Previously retrieved recall notices remain available for product verification.
+- Screening results persist across application page navigation.
+- Screening timestamps are presented using the browser's reported timezone.
 - Passed package dates and exceeded supported storage ranges restrict recommendation eligibility.
 - Individual batches of the same ingredient can receive different eligibility outcomes.
 - Eligible ingredients with upcoming reminders contribute to recipe ranking.
 - Supported ingredient aliases improve pantry ingredient matching.
 - Distinct ingredients remain separate.
+- Recipe exclusion explanations communicate specific eligibility restrictions.
 - Temporary validation records can be removed without intentionally modifying original pantry records.
 
-The full automated regression suite completed with 394 passing tests and three passing subtests, with no reported failures.
+### 11.2 Engineering Improvements
 
-The tested integration is suitable for continued prototype refinement. It does not constitute comprehensive recall verification, a production food safety certification, or a guarantee that recommended ingredients are safe to consume.
+The integration introduced several architectural and functional improvements:
 
+- Separation of recall match outcomes from screening completeness.
+- Pantry fingerprint-based screening validation.
+- Conservative preservation of unresolved recall concerns.
+- Historical recall notice retention.
+- Combined recall and storage eligibility evaluation.
+- Batch-aware ingredient filtering before recipe retrieval.
+- Additional filtering of returned recipes before ranking.
+- Human-readable pantry identification and exclusion explanations.
+- Automated Streamlit application integration testing.
+
+### 11.3 Final Validation Summary
+
+| Validation Metric | Result |
+|---|---:|
+| Initial regression baseline | 297 |
+| Final passing tests | 415 |
+| Passing subtests | 3 |
+| Failed tests | 0 |
+| Additional passing tests | 118 |
+| Increase in automated test count | 39.7% |
+| Mocked recipe pipeline integration tests | 3/3 |
+| Streamlit application integration tests | 3/3 |
+| Dependency compatibility verification | PASS |
+
+The increase in automated test count reflects expanded functional and regression validation rather than a measured increase in code coverage or prediction accuracy.
+
+### 11.4 Prototype Readiness
+
+The recall and recipe integration has passed the documented automated validation requirements for this development branch.
+
+The implementation prioritizes conservative recommendation eligibility, source transparency, and explicit communication of uncertainty.
+
+Remaining work includes Mochi integration, notebook updates, and final browser-level application validation.
+
+SmartPantry AI demonstrates a functional, integrated approach to intelligent pantry management, combining AI-powered capabilities, external data sources, and source-supported decision-making. Its conservative eligibility policies, transparent communication of uncertainty, and extensive automated validation establish a strong foundation for responsible AI-assisted food management, continued development, and future scalability.
+
+**Overall automated validation status:** PASS
 
