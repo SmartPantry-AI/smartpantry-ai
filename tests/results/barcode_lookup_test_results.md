@@ -60,7 +60,7 @@ No live API requests or database modifications were required for the automated b
 
 Mocked tests validate application logic and error handling. They do not establish real-world barcode recognition accuracy or overall Open Food Facts product coverage.
 
-Historical real-image and live product lookup results remain documented in `tests/results/role2_barcode_test_results.csv`.
+Historical real-image and live product lookup results remain documented in [Role 2 Barcode Integration Test Results](role2_barcode_test_results.md), with the original structured records retained in [Test Data](../data/role2_barcode_test_results.csv).
 
 ## Conclusion
 
