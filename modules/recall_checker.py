@@ -6,6 +6,8 @@
 import re
 import requests
 
+from datetime import datetime, timedelta, timezone
+
 RECALL_SOURCES = ("FDA", "USDA_FSIS")
 
 USDA_RECALL_API_URL = "https://foodsafetydata-api.onrender.com/api/recalls"
@@ -217,6 +219,12 @@ def is_recipe_eligible(recall_result, acknowledge_incomplete=False):
     check_status = recall_result.get("check_status")
 
     if status in ("POSSIBLE_MATCH", "RECALLED"):
+        return False
+
+    if (
+        recall_result.get("fda_retrieval_failed")
+        and recall_result.get("usda_retrieval_failed")
+    ):
         return False
 
     if check_status == "COMPLETE":
@@ -566,10 +574,213 @@ def get_usda_recalls():
         result["error"] = "USDA API response is missing a valid recalls list."
         return result
 
-    result["records"] = [
-        normalize_usda_recall(record)
-        for record in records
-    ]
+    invalid_records = 0
+
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("title"), str)
+            or not record["title"].strip()
+        ):
+            invalid_records += 1
+            continue
+
+        result["records"].append(
+            normalize_usda_recall(record)
+        )
+
+    if invalid_records:
+        result["error"] = (
+            f"USDA response contained {invalid_records} "
+            "invalid recall record(s)."
+        )
 
     return result
 
+def build_pantry_recall_fingerprint(pantry_items):
+    """Capture pantry product identities for recall screening validation."""
+
+    return {
+        item["id"]: (
+            item.get("name"),
+            item.get("brand"),
+            item.get("upc"),
+            item.get("lot_code"),
+        )
+        for item in pantry_items
+    }
+
+def preserve_previous_recall_concerns(
+    previous_screening, pantry_items, current_results
+):
+    """Retain unresolved recall concerns for unchanged pantry identities."""
+
+    results = {
+        item_id: result.copy()
+        for item_id, result in current_results.items()
+    }
+
+    if not isinstance(previous_screening, dict):
+        return results
+
+    previous_fingerprint = previous_screening.get(
+        "pantry_fingerprint", {}
+    )
+
+    previous_results = previous_screening.get(
+        "item_recall_results", {}
+    )
+
+    current_fingerprint = build_pantry_recall_fingerprint(
+        pantry_items
+    )
+
+    for item_id, identity in current_fingerprint.items():
+        if item_id not in results:
+            continue
+
+        if previous_fingerprint.get(item_id) != identity:
+            continue
+
+        previous_result = previous_results.get(item_id, {})
+        previous_status = previous_result.get("status")
+
+        if previous_status not in ("POSSIBLE_MATCH", "RECALLED"):
+            continue
+
+        current_status = results[item_id].get("status")
+
+        if current_status == "RECALLED":
+            continue
+
+        if (
+            current_status == "POSSIBLE_MATCH"
+            and previous_status == "POSSIBLE_MATCH"
+        ):
+            continue
+
+        results[item_id]["status"] = previous_status
+        results[item_id]["previous_concern_retained"] = True
+
+    return results
+
+def preserve_previous_recall_notices(
+    previous_screening,
+    pantry_items,
+    *,
+    usda_matches,
+    fda_matches,
+):
+    """Retain historical recall notices for unchanged pantry identities."""
+
+    if not isinstance(previous_screening, dict):
+        return []
+
+    previous_fingerprint = previous_screening.get(
+        "pantry_fingerprint", {}
+    )
+
+    current_fingerprint = build_pantry_recall_fingerprint(
+        pantry_items
+    )
+
+    previous_item_details = previous_screening.get(
+        "pantry_item_details", {}
+    )
+
+    def notice_key(match, source):
+        recall = match["recall"]
+
+        identifier = (
+            recall.get("recall_id")
+            if source == "USDA"
+            else recall.get("recall_number")
+        )
+
+        return (
+            match["item_id"],
+            source,
+            identifier or recall.get("product_description"),
+        )
+
+    current_keys = {
+        notice_key(match, source)
+        for source, matches in (
+            ("USDA", usda_matches),
+            ("FDA", fda_matches),
+        )
+        for match in matches
+    }
+
+    historical_matches = list(
+        previous_screening.get("retained_recall_matches", [])
+    )
+
+    for source, field in (
+        ("USDA", "usda_matches"),
+        ("FDA", "fda_matches"),
+    ):
+        for match in previous_screening.get(field, []):
+            historical_matches.append({
+                **match,
+                "source": source,
+                "detected_at": previous_screening.get("screened_at"),
+                "pantry_item_details": previous_item_details.get(
+                    match["item_id"]
+                ),
+            })
+
+    retained = []
+    seen_keys = set()
+
+    for match in historical_matches:
+        item_id = match["item_id"]
+
+        if item_id not in current_fingerprint:
+            continue
+
+        if previous_fingerprint.get(item_id) != current_fingerprint[item_id]:
+            continue
+
+        key = notice_key(match, match["source"])
+
+        if key in current_keys or key in seen_keys:
+            continue
+
+        retained.append(match.copy())
+        seen_keys.add(key)
+
+    return retained
+
+def is_recall_screening_current(
+    screening, pantry_items, *, as_of=None
+):
+    """Validate pantry identities and recall screening age."""
+
+    if not isinstance(screening, dict) or not pantry_items:
+        return False
+
+    if screening.get("screening_interrupted"):
+        return False
+
+    if screening.get("pantry_fingerprint") != (
+        build_pantry_recall_fingerprint(pantry_items)
+    ):
+        return False
+
+    try:
+        screened_at = datetime.fromisoformat(
+            screening["screened_at"]
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    if screened_at.utcoffset() is None:
+        return False
+
+    if as_of is None:
+        as_of = datetime.now(timezone.utc)
+
+    age = as_of - screened_at
+
+    return timedelta(0) <= age < timedelta(hours=24)
