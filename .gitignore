@@ -222,3 +222,7 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+
+# Generated shelf-life notebook output
+notebooks/role1_output/role1_foodkeeper_shelf_life.csv
+
