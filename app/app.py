@@ -67,6 +67,9 @@ from modules.ai_assistant import (
     interpret_pantry_request,
     handle_supabase_pantry_command,
     format_pantry_inventory,
+    build_mochi_eligibility_context,
+    build_mochi_pantry_recommendation,
+    is_mochi_recommendation_request,
 )
 
 from modules.barcode_lookup import identify_product
@@ -334,6 +337,33 @@ st.set_page_config(
     layout="wide"
 )
 
+def generate_mochi_pantry_response(
+    screening,
+    acknowledge_incomplete,
+):
+    """Generate a recommendation using current pantry records."""
+
+    try:
+        pantry_items = load_user_pantry(
+            st.session_state.supabase_client
+        )
+
+        context = build_mochi_eligibility_context(
+            pantry_items,
+            screening,
+            as_of=date.today(),
+            acknowledge_incomplete=acknowledge_incomplete,
+        )
+
+        return build_mochi_pantry_recommendation(context)
+
+    except Exception:
+        return (
+            "I couldn't evaluate your pantry right now. "
+            "Please try again."
+        )
+
+
 def render_mochi_chat():
     """Display Mochi's chat interface."""
 
@@ -354,7 +384,8 @@ def render_mochi_chat():
     if "mochi_messages" not in st.session_state:
         st.session_state.mochi_messages = []
 
-    
+    if "mochi_ai_messages" not in st.session_state:
+        st.session_state.mochi_ai_messages = []
 
     if not st.session_state.mochi_messages:
         with st.chat_message(
@@ -545,6 +576,39 @@ def render_mochi_chat():
 
                 st.rerun()
 
+    screening = st.session_state.get("pantry_recall_screening")
+
+    acknowledge_incomplete = False
+
+    if screening and screening.get("screened_at"):
+        acknowledge_incomplete = st.checkbox(
+            "I understand that recall screening is limited "
+            "to available data.",
+            key=f"mochi_ack_{screening['screened_at']}"
+        )
+
+    if st.button(
+        "🍡 What should I use first?",
+        key="mochi_pantry_recommendation"
+    ):
+        mochi_response = generate_mochi_pantry_response(
+            screening,
+            acknowledge_incomplete,
+        )
+
+        st.session_state.mochi_messages.extend([
+            {
+                "role": "user",
+                "content": "What should I use first?",
+            },
+            {
+                "role": "assistant",
+                "content": mochi_response,
+            },
+        ])
+
+        st.rerun()
+
     mochi_question = st.chat_input(
         "Ask Mochi anything about your kitchen...",
         key="mochi_shared_chat"
@@ -624,19 +688,47 @@ def render_mochi_chat():
             })
             st.rerun()
 
+        if is_mochi_recommendation_request(message_text):
+            mochi_response = generate_mochi_pantry_response(
+                screening,
+                acknowledge_incomplete,
+            )
+
+            st.session_state.mochi_messages.append({
+                "role": "assistant",
+                "content": mochi_response,
+            })
+
+            st.rerun()
+
+        ai_history = st.session_state.mochi_ai_messages + [
+            {
+                "role": "user",
+                "content": message_text,
+            }
+        ]
+
         with st.spinner("Mochi is thinking..."):
             mochi_response = ask_ai(
-                mochi_question.strip(),
-                conversation_history=st.session_state.mochi_messages
+                message_text,
+                conversation_history=ai_history,
             )
 
         if mochi_response == "Sorry, Mochi is temporarily unavailable.":
             st.error(mochi_response)
         else:
-            st.session_state.mochi_messages.append({
+            assistant_message = {
                 "role": "assistant",
-                "content": mochi_response
-            })
+                "content": mochi_response,
+            }
+
+            st.session_state.mochi_ai_messages = (
+                ai_history + [assistant_message]
+            )
+
+            st.session_state.mochi_messages.append(
+                assistant_message
+            )
 
         st.rerun()
 
@@ -755,7 +847,7 @@ if selected_page == "🏠 Home":
         st.subheader("🍡 Chat with Mochi")
         st.caption("Your AI kitchen companion")
     
-        with st.container(height=450, border=True):
+        with st.container(height=650, border=True):
             render_mochi_chat()
 
     with home_main:
@@ -3091,7 +3183,7 @@ if selected_page == "🍡 Mochi AI":
         st.subheader("💬 Mochi Chat")
         st.caption("Your kitchen companion is ready to help!")
 
-        with st.container(height=450, border=True):
+        with st.container(height=750, border=True):
             render_mochi_chat()
 
 

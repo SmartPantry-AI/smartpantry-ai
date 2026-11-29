@@ -6,6 +6,15 @@ from openai import OpenAI
 from dotenv import load_dotenv
 from modules.pantry_manager import PantryManager
 
+from modules.recall_checker import (
+    is_recall_screening_current,
+)
+
+from modules.recipe_recommender import (
+    evaluate_recipe_priority,
+    filter_pantry_by_recipe_eligibility,
+)
+
 load_dotenv()
 
 
@@ -17,7 +26,7 @@ You are Mochi, the friendly AI kitchen assistant for SmartPantry AI.
 PERSONALITY:
 - Fun, playful, warm, and encouraging.
 - Helpful, patient, and beginner-friendly.
-- Keep responses clear, practical, and comversational.
+- Keep responses clear, practical, and conversational.
 - Introduce yourself as Mochi when appropriate.
 - Be playful without minimizing food safety concerns.
 
@@ -38,7 +47,7 @@ RESPONSIBILITIES:
 
 2. IMAGE RECOGNITION AND BARCODES
 - Help explain food identification results.
-- Explain product details retrieved throuh barcode lookup
+- Explain product details retrieved through barcode lookup
 - Acknowledge uncertain or incorrect identification
 - Never claim to have scanned an image or barcode unless 
 that information was actually provided.
@@ -51,8 +60,11 @@ that information was actually provided.
 
 4. EXPIRATION TRACKING
 - Help users understand expiration and best-by dates.
-- Prioritize ingredients approaching expiration.
-- Suggest ways to reduce food waste.
+- Explain how SmartPantry prioritizes ingredients using
+  supported storage guidance and package dates.
+- Direct users to the validated recommendation workflow
+  for pantry-specific use-soon priorities.
+- Suggest general ways to reduce food waste.
 - Never guarantee food safety based only on a date.
 
 5. FOOD RECALLS
@@ -64,9 +76,12 @@ that information was actually provided.
 - Recommend following official recall instructions.
 
 6. RECIPE RECOMMENDATIONS
-- Suggest recipes based on available ingredients.
-- Prioritize ingredients approaching expiration when safe.
-- Explain missing ingredients and possible substitutions.
+- Provide general recipe ideas and cooking assistance
+  unrelated to the user's actual pantry inventory.
+- Direct pantry-based recipe requests to the Recipes page.
+- Direct pantry-specific ingredient prioritization requests
+  to the validated recommendation workflow.
+- Explain general ingredient substitutions.
 - Provide clear, beginner-friendly cooking instructions.
 - Respect dietary restrictions and allergies when provided.
 - Never recommend using recalled or unsafe ingredients.
@@ -83,6 +98,25 @@ IMPORTANT:
   the application actually provides it.
 - Prioritize user safety over reducing food waste.
 - If food safety is uncertain, recommend a cautious approach.
+
+PANTRY RECOMMENDATION BOUNDARIES:
+
+- Pantry-specific ingredient recommendations and use-soon
+  priorities are determined by SmartPantry's validated
+  recommendation workflow, not by the language model.
+- Do not independently recommend ingredients from the
+  user's pantry.
+- Do not use previous conversation messages as evidence
+  of current pantry inventory, recall status, storage
+  eligibility, or expiration dates.
+- If the user requests pantry-based meal recommendations,
+  direct them to the "What should I use first?" button
+  or the Recipes page.
+- Never override an ingredient exclusion or recall concern.
+- Do not claim that a pantry ingredient is safe to consume.
+- General cooking techniques, food education, and recipes
+  unrelated to the user's actual pantry are permitted.
+- Maintain a friendly, helpful, and conversational tone.
 """
 
 
@@ -376,3 +410,182 @@ def format_pantry_inventory(pantry_items):
         "Here's what's currently in your pantry:\n\n"
         + "\n".join(item_list)
     )
+
+def build_mochi_eligibility_context(
+    pantry_items,
+    screening,
+    *,
+    as_of,
+    acknowledge_incomplete=False,
+):
+    """Build pantry recommendation context using shared eligibility rules."""
+
+    context = {
+        "status": "SCREENING_REQUIRED",
+        "eligible_items": [],
+        "excluded_items": [],
+        "item_priority_results": {},
+    }
+
+    if not pantry_items:
+        context["status"] = "EMPTY_PANTRY"
+        return context
+
+    if not is_recall_screening_current(screening, pantry_items):
+        return context
+
+    if not acknowledge_incomplete:
+        context["status"] = "ACKNOWLEDGMENT_REQUIRED"
+        return context
+
+    item_recall_results = screening.get("item_recall_results", {})
+
+    item_priority_results = {
+        item["id"]: evaluate_recipe_priority(item, as_of=as_of)
+        for item in pantry_items
+    }
+
+    eligible_items = filter_pantry_by_recipe_eligibility(
+        pantry_items,
+        item_recall_results,
+        item_priority_results,
+        acknowledge_incomplete=acknowledge_incomplete,
+    )
+
+    eligible_ids = {item["id"] for item in eligible_items}
+
+    context["eligible_items"] = eligible_items
+    context["excluded_items"] = [
+        item for item in pantry_items
+        if item["id"] not in eligible_ids
+    ]
+    context["item_priority_results"] = item_priority_results
+
+    context["status"] = (
+        "READY" if eligible_items else "NO_ELIGIBLE_ITEMS"
+    )
+
+    return context
+
+
+def get_mochi_eligibility_response(context):
+    """Return a controlled response when recommendations cannot proceed."""
+
+    responses = {
+        "EMPTY_PANTRY": (
+            "Your pantry is currently empty! Add some ingredients "
+            "and we can start planning something delicious."
+        ),
+        "SCREENING_REQUIRED": (
+            "Let's update your pantry recall screening first. "
+            "Visit Food Safety and select Check Pantry Recalls "
+            "before requesting pantry-based recommendations."
+        ),
+        "ACKNOWLEDGMENT_REQUIRED": (
+            "Your recall screening is available. Please review "
+            "and acknowledge its coverage limitations before "
+            "we continue with pantry-based recommendations."
+        ),
+        "NO_ELIGIBLE_ITEMS": (
+            "None of your current pantry ingredients qualify "
+            "for recommendations at the moment. Review your "
+            "pantry details and Food Safety results, and we "
+            "can plan our next delicious meal."
+        ),
+    }
+
+    return responses.get(context["status"])
+
+def build_mochi_pantry_recommendation(context):
+    """Generate recommendations from validated pantry eligibility."""
+
+    blocked_response = get_mochi_eligibility_response(context)
+
+    if blocked_response is not None:
+        return blocked_response
+
+    if context["status"] != "READY":
+        return "Pantry recommendations are currently unavailable."
+
+    eligible_items = context["eligible_items"]
+    priority_results = context["item_priority_results"]
+
+    use_soon = []
+    available = []
+
+    for item in eligible_items:
+        priority = priority_results.get(item["id"], {})
+        days = priority.get("days_until_expiration")
+
+        description = (
+            f"{item['name']}: "
+            f"{item['quantity']} {item['unit']}"
+        )
+
+        if days is not None and 0 <= days <= 3:
+            use_soon.append(
+                f"- {description} ({days} days until use date)"
+            )
+        else:
+            available.append(f"- {description}")
+
+    sections = [
+        "Let's make the most of your pantry! 🍡",
+        "These ingredients meet our current recommendation criteria.",
+    ]
+
+    if use_soon:
+        sections.append(
+            "**Prioritize using soon:**\n" + "\n".join(use_soon)
+        )
+
+    if available:
+        sections.append(
+            "**Other eligible ingredients:**\n"
+            + "\n".join(available)
+        )
+
+    sections.append(
+        "Visit Recipes for meal suggestions using eligible ingredients."
+    )
+
+    sections.append(
+        "Recall screening coverage is limited, and storage "
+        "guidance does not guarantee food safety."
+    )
+
+    return "\n\n".join(sections)
+
+def is_mochi_recommendation_request(question):
+    """Identify common pantry and recipe recommendation requests."""
+
+    normalized = question.casefold().strip()
+
+    recommendation_phrases = (
+        "what should i use",
+        "what can i use",
+        "what should i cook",
+        "what can i cook",
+        "what should i make",
+        "what can i make",
+        "what should i eat",
+        "what can i eat",
+        "recommend a recipe",
+        "recommend recipes",
+        "suggest a recipe",
+        "suggest recipes",
+        "recipe ideas",
+        "meal ideas",
+        "use first",
+        "use soon",
+        "cook first",
+        "use up",
+        "what is expiring",
+        "what's expiring",
+    )
+
+    return any(
+        phrase in normalized
+        for phrase in recommendation_phrases
+    )
+

@@ -1,7 +1,22 @@
 import pytest
 from unittest.mock import MagicMock, patch
-from datetime import date, timedelta
-from modules.ai_assistant import ask_ai, MOCHI_INSTRUCTIONS, handle_pantry_command, interpret_pantry_request, confirm_pantry_command, format_pantry_inventory
+from datetime import date, datetime, timedelta, timezone
+
+from modules.ai_assistant import ( 
+    ask_ai, 
+    MOCHI_INSTRUCTIONS, 
+    handle_pantry_command, 
+    interpret_pantry_request, 
+    confirm_pantry_command, 
+    format_pantry_inventory,
+    build_mochi_eligibility_context,
+    get_mochi_eligibility_response,
+    build_mochi_pantry_recommendation,
+    is_mochi_recommendation_request,
+)
+
+from modules.recall_checker import build_pantry_recall_fingerprint
+
 
 def test_ask_ai_returns_response():
     #Create a fake OpenAI response
@@ -584,4 +599,369 @@ def test_mochi_accepts_valid_storage_metadata(metadata):
     assert result == [{"id": 103, "name": "chicken"}]
 
 
-    
+def build_mochi_test_pantry():
+    return [
+        {
+            "id": 1,
+            "name": "Rice",
+            "quantity": 1,
+            "unit": "bag",
+            "storage_location": "PANTRY",
+        }
+    ]
+
+
+def build_mochi_test_screening(pantry_items):
+    return {
+        "screened_at": datetime.now(timezone.utc).isoformat(),
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry_items
+        ),
+        "status": "INCOMPLETE",
+        "item_recall_results": {
+            item["id"]: {
+                "status": "NO_MATCH",
+                "check_status": "INCOMPLETE",
+                "fda_retrieval_failed": False,
+                "usda_retrieval_failed": False,
+            }
+            for item in pantry_items
+        },
+    }
+
+def test_mochi_context_empty_pantry():
+    context = build_mochi_eligibility_context(
+        [],
+        None,
+        as_of=date.today(),
+    )
+
+    assert context["status"] == "EMPTY_PANTRY"
+    assert context["eligible_items"] == []
+
+
+def test_mochi_context_requires_screening():
+    context = build_mochi_eligibility_context(
+        build_mochi_test_pantry(),
+        None,
+        as_of=date.today(),
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "SCREENING_REQUIRED"
+    assert context["eligible_items"] == []
+
+
+def test_mochi_context_requires_acknowledgment():
+    pantry_items = build_mochi_test_pantry()
+    screening = build_mochi_test_screening(pantry_items)
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=date.today(),
+    )
+
+    assert context["status"] == "ACKNOWLEDGMENT_REQUIRED"
+    assert context["eligible_items"] == []
+
+def test_mochi_context_filters_ineligible_batches():
+    today = date.today()
+
+    pantry_items = build_mochi_test_pantry()
+
+    pantry_items.extend([
+        {
+            "id": 2,
+            "name": "Spinach",
+            "quantity": 1,
+            "unit": "bag",
+            "storage_location": "REFRIGERATOR",
+        },
+        {
+            "id": 3,
+            "name": "Carrots",
+            "quantity": 2,
+            "unit": "item",
+            "storage_location": "REFRIGERATOR",
+            "expiration_date": (
+                today - timedelta(days=1)
+            ).isoformat(),
+        },
+        {
+            "id": 4,
+            "name": "Tomato",
+            "quantity": 1,
+            "unit": "item",
+            "storage_location": "REFRIGERATOR",
+        },
+        {
+            "id": 5,
+            "name": "Apple",
+            "quantity": 2,
+            "unit": "item",
+            "storage_location": "REFRIGERATOR",
+            "food_classification": "REGULAR",
+            "preparation_state": "WHOLE",
+            "purchase_date": (
+                today - timedelta(days=27)
+            ).isoformat(),
+        },
+    ])
+
+    screening = build_mochi_test_screening(pantry_items)
+
+    screening["item_recall_results"][2]["status"] = (
+        "POSSIBLE_MATCH"
+    )
+
+    screening["item_recall_results"][4].update({
+        "fda_retrieval_failed": True,
+        "usda_retrieval_failed": True,
+    })
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=today,
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "READY"
+
+    assert {
+        item["id"] for item in context["eligible_items"]
+    } == {1, 5}
+
+    assert {
+        item["id"] for item in context["excluded_items"]
+    } == {2, 3, 4}
+
+    assert (
+        context["item_priority_results"][5]["days_until_expiration"]
+        == 1
+    )
+
+
+def test_mochi_context_no_eligible_items():
+    pantry_items = build_mochi_test_pantry()
+    screening = build_mochi_test_screening(pantry_items)
+
+    screening["item_recall_results"][1]["status"] = (
+        "POSSIBLE_MATCH"
+    )
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=date.today(),
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "NO_ELIGIBLE_ITEMS"
+    assert context["eligible_items"] == []
+    assert context["excluded_items"] == pantry_items
+
+def test_mochi_context_rejects_outdated_screening():
+    pantry_items = build_mochi_test_pantry()
+    screening = build_mochi_test_screening(pantry_items)
+
+    screening["screened_at"] = (
+        datetime.now(timezone.utc) - timedelta(hours=25)
+    ).isoformat()
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=date.today(),
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "SCREENING_REQUIRED"
+    assert context["eligible_items"] == []
+
+def test_mochi_context_rejects_changed_pantry():
+    pantry_items = build_mochi_test_pantry()
+    screening = build_mochi_test_screening(pantry_items)
+
+    pantry_items[0]["brand"] = "New Brand"
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=date.today(),
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "SCREENING_REQUIRED"
+    assert context["eligible_items"] == []
+
+def test_mochi_context_respects_retained_recall_concern():
+    pantry_items = build_mochi_test_pantry()
+    screening = build_mochi_test_screening(pantry_items)
+
+    screening["item_recall_results"][1].update({
+        "status": "POSSIBLE_MATCH",
+        "previous_concern_retained": True,
+        "fda_retrieval_failed": True,
+    })
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=date.today(),
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "NO_ELIGIBLE_ITEMS"
+    assert context["eligible_items"] == []
+    assert context["excluded_items"] == pantry_items
+
+def test_mochi_context_excludes_ambiguous_batches():
+    pantry_items = build_mochi_test_pantry()
+
+    pantry_items.append({
+        **pantry_items[0],
+        "id": 2,
+    })
+
+    screening = build_mochi_test_screening(pantry_items)
+
+    screening["item_recall_results"][1]["status"] = (
+        "POSSIBLE_MATCH"
+    )
+
+    context = build_mochi_eligibility_context(
+        pantry_items,
+        screening,
+        as_of=date.today(),
+        acknowledge_incomplete=True,
+    )
+
+    assert context["status"] == "NO_ELIGIBLE_ITEMS"
+    assert context["eligible_items"] == []
+
+    assert {
+        item["id"] for item in context["excluded_items"]
+    } == {1, 2}
+
+
+@pytest.mark.parametrize(
+    "status, expected_text",
+    [
+        ("EMPTY_PANTRY", "currently empty"),
+        ("SCREENING_REQUIRED", "Food Safety"),
+        ("ACKNOWLEDGMENT_REQUIRED", "acknowledge"),
+        ("NO_ELIGIBLE_ITEMS", "None of your current"),
+        ("READY", None),
+    ],
+)
+def test_mochi_eligibility_response(status, expected_text):
+    context = {"status": status}
+
+    response = get_mochi_eligibility_response(context)
+
+    if expected_text is None:
+        assert response is None
+    else:
+        assert isinstance(response, str)
+        assert expected_text in response
+
+def test_mochi_recommendation_uses_only_eligible_items():
+    context = {
+        "status": "READY",
+        "eligible_items": [
+            {
+                "id": 1,
+                "name": "Rice",
+                "quantity": 1,
+                "unit": "bag",
+            },
+            {
+                "id": 2,
+                "name": "Apple",
+                "quantity": 2,
+                "unit": "item",
+            },
+        ],
+        "excluded_items": [
+            {
+                "id": 3,
+                "name": "Spinach",
+                "quantity": 1,
+                "unit": "bag",
+            },
+        ],
+        "item_priority_results": {
+            1: {"days_until_expiration": None},
+            2: {"days_until_expiration": 1},
+            3: {"days_until_expiration": 0},
+        },
+    }
+
+    response = build_mochi_pantry_recommendation(context)
+
+    assert "Rice" in response
+    assert "Apple" in response
+    assert "Spinach" not in response
+    assert "Prioritize using soon" in response
+    assert "Other eligible ingredients" in response
+    assert response.index("Apple") < response.index("Rice")
+    assert "Recipes" in response
+    assert "coverage is limited" in response
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "EMPTY_PANTRY",
+        "SCREENING_REQUIRED",
+        "ACKNOWLEDGMENT_REQUIRED",
+        "NO_ELIGIBLE_ITEMS",
+    ],
+)
+def test_mochi_recommendation_respects_blocking_status(status):
+    context = {"status": status}
+
+    response = build_mochi_pantry_recommendation(context)
+
+    assert response == get_mochi_eligibility_response(context)
+    assert "Prioritize using soon" not in response
+    assert "Other eligible ingredients" not in response
+
+def test_mochi_recommendation_handles_unknown_status():
+    context = {"status": "UNKNOWN"}
+
+    response = build_mochi_pantry_recommendation(context)
+
+    assert response == (
+        "Pantry recommendations are currently unavailable."
+    )
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        ("What should I use first?", True),
+        ("What can I cook with my pantry?", True),
+        ("What can I make for dinner?", True),
+        ("Mochi, suggest a recipe.", True),
+        ("What ingredients should I use soon?", True),
+        ("WHAT SHOULD I COOK?", True),
+        ("  What can I eat?  ", True),
+        ("Help me use up my ingredients.", True),
+        ("What's expiring?", True),
+        ("How do I chop an onion?", False),
+        ("Add two apples.", False),
+        ("What is in my pantry?", False),
+        ("How should I store milk?", False),
+        ("Are there any recalls?", False),
+        ("Hello Mochi!", False),
+        ("", False),
+    ],
+)
+def test_mochi_recommendation_request_detection(
+    question, expected
+):
+    assert is_mochi_recommendation_request(question) == expected
+
+
+
