@@ -27,6 +27,7 @@ import requests
 from modules.image_recognition import recognize_food
 import tempfile
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from modules.storage_guidance import (
     adapt_pantry_item,
@@ -42,6 +43,9 @@ from modules.recall_checker import (
     match_recall_to_product,
     build_pantry_recall_fingerprint,
     is_recall_screening_current,
+    preserve_previous_recall_concerns,
+    preserve_previous_recall_notices,
+    is_recipe_eligible,
 )
 
 from modules.recipe_recommender import (
@@ -55,6 +59,7 @@ from modules.recipe_recommender import (
     canonical_ingredient_name,
     evaluate_recipe_priority,
     filter_pantry_by_recipe_eligibility,
+    is_pantry_batch_recipe_eligible,
 )
 
 from modules.ai_assistant import (
@@ -65,6 +70,54 @@ from modules.ai_assistant import (
 )
 
 from modules.barcode_lookup import identify_product
+
+
+def render_pantry_item_identity(item):
+    """Display recognizable identifying details for a pantry batch."""
+
+    st.markdown(f"**{item['name']}**")
+
+    if item.get("quantity") is not None and item.get("unit"):
+        st.caption(
+            f"Quantity: {item['quantity']} {item['unit']}"
+        )
+
+    storage_labels = {
+        "REFRIGERATOR": "Refrigerator",
+        "FREEZER": "Freezer",
+        "PANTRY": "Pantry / room temperature",
+    }
+
+    storage_location = item.get("storage_location")
+
+    st.caption(
+        "Stored in: "
+        + storage_labels.get(
+            storage_location,
+            storage_location or "Not specified"
+        )
+    )
+
+    identity_fields = {
+        "brand": "Brand",
+        "upc": "UPC",
+        "lot_code": "Lot code",
+        "purchase_date": "Purchased",
+        "expiration_date": "Package expiration / use-by",
+        "prepared_date": "Prepared",
+        "opened_date": "Opened",
+        "thawed_date": "Thawed",
+    }
+
+    for field, label in identity_fields.items():
+        if item.get(field):
+            st.caption(f"{label}: {item[field]}")
+
+    if not all(
+        item.get(field)
+        for field in ("brand", "upc", "lot_code")
+    ):
+        st.caption("Product identification details are incomplete.")
 
 
 def render_pantry_batch(item):
@@ -1849,6 +1902,272 @@ if selected_page == "📷 Scan Food":
 
                     st.rerun() 
 
+def format_screening_timestamp(timestamp):
+    """Format a screening timestamp in the user's local timezone."""
+
+    try:
+        screened_at = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return "Not available"
+
+    if screened_at.utcoffset() is None:
+        return "Not available"
+
+    browser_timezone = st.context.timezone
+    display_time = screened_at.astimezone(timezone.utc)
+
+    if browser_timezone:
+        try:
+            display_time = screened_at.astimezone(
+                ZoneInfo(browser_timezone)
+            )
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+
+    return display_time.strftime(
+        "%B %d, %Y at %I:%M %p %Z"
+    )
+
+def render_pantry_recall_results(screening, pantry_items):
+    """Display saved pantry recall screening results."""
+
+    st.caption(
+        "Last screening: "
+        + format_screening_timestamp(screening.get("screened_at"))
+    )
+
+    if screening.get("screening_interrupted"):
+        st.info(
+            "The latest screening did not finish. "
+            "Your previous results are still available for review. "
+            "Please complete a new screening to resume "
+            "recipe recommendations."
+        )
+    elif is_recall_screening_current(screening, pantry_items):
+        st.info(
+            "Screening is current for your saved pantry. "
+            "Recall coverage remains incomplete."
+        )
+    else:
+        st.info(
+            "Your previous screening results are available for review. "
+            "Please run a new screening to refresh "
+            "your recipe recommendations."
+        )
+
+    st.write(
+        "Pantry items retrieved:",
+        len(screening["pantry_item_ids"])
+    )
+
+    st.write(
+        "USDA records retrieved:",
+        screening["usda_records_checked"]
+    )
+
+    st.write(
+        "USDA records flagged for review:",
+        screening["usda_name_overlaps"]
+    )
+
+    st.write(
+        "FDA recall records retrieved:",
+        screening["fda_records_checked"]
+    )
+
+    st.write(
+        "FDA potential recall matches requiring verification:",
+        screening["fda_name_overlaps"]
+    )
+
+    st.write(
+        "FDA searches that could not be completed:",
+        screening["fda_searches_failed"]
+    )
+
+    retained_matches = screening.get(
+        "retained_recall_matches", []
+    )
+
+    if retained_matches:
+        st.info(
+            "Some potential matches from previous screenings "
+            "are still available for review. "
+            "Please compare the recall details with your product "
+            "packaging to determine whether they apply."
+        )
+
+        st.write(
+            "Previous matches awaiting verification:",
+            len(retained_matches)
+        )
+
+    if screening["usda_retrieval_failed"]:
+        st.warning(
+            "USDA recall retrieval encountered a problem. "
+            "Screening remains incomplete."
+        )
+
+    if screening["usda_matches"]:
+        with st.expander("Review USDA screening results"):
+            for match in screening["usda_matches"]:
+                st.markdown("**Your pantry item**")
+
+                item_details = screening.get(
+                    "pantry_item_details", {}
+                ).get(match["item_id"])
+
+                if item_details:
+                    render_pantry_item_identity(item_details)
+                else:
+                    st.write(match["product"])
+                    st.caption(
+                        "Detailed pantry information was not saved "
+                        "with this screening."
+                    )
+
+                st.markdown("**Potential recall notice**")
+                st.write(
+                    "Recall:",
+                    match["recall"].get("product_description")
+                )
+                st.write(
+                    "Official notice:",
+                    match["recall"].get("source_url")
+                )
+                st.divider()
+
+    if screening["fda_matches"]:
+        with st.expander("Review FDA potential recall matches"):
+            for match in screening["fda_matches"]:
+                st.markdown("**Your pantry item**")
+
+                item_details = screening.get(
+                    "pantry_item_details", {}
+                ).get(match["item_id"])
+
+                if item_details:
+                    render_pantry_item_identity(item_details)
+                else:
+                    st.write(match["product"])
+                    st.caption(
+                        "Detailed pantry information was not saved "
+                        "with this screening."
+                    )
+
+                st.markdown("**Potential recall notice**")
+                st.write(
+                    "Recall:",
+                    match["recall"].get("product_description")
+                )
+                st.write(
+                    "Recall number:",
+                    match["recall"].get("recall_number")
+                )
+                st.write(
+                    "Recall status:",
+                    match["recall"].get("recall_status", "UNKNOWN")
+                )
+
+                if match["recall"].get("upcs"):
+                    st.write(
+                        "Recalled UPCs:",
+                        ", ".join(match["recall"]["upcs"])
+                    )
+
+                if match["recall"].get("lot_codes"):
+                    st.write(
+                        "Recalled lot codes:",
+                        ", ".join(match["recall"]["lot_codes"])
+                    )
+
+                st.divider()
+
+    if retained_matches:
+        with st.expander("Review previous potential matches"):
+            for match in retained_matches:
+                st.markdown("**Your pantry item at the time of screening**")
+
+                item_details = match.get("pantry_item_details")
+
+                if item_details:
+                    render_pantry_item_identity(item_details)
+                else:
+                    st.write(match["product"])
+
+                st.markdown("**Previous recall notice**")
+
+                st.write("Source:", match["source"])
+
+                st.caption(
+                    "Previously retrieved on: "
+                    + format_screening_timestamp(
+                        match.get("detected_at")
+                    )
+                )
+
+                st.write(
+                    "Recall:",
+                    match["recall"].get("product_description")
+                )
+
+                if match["recall"].get("recall_number"):
+                    st.write(
+                        "Recall number:",
+                        match["recall"]["recall_number"]
+                    )
+
+                if match["recall"].get("recall_status"):
+                    st.write(
+                        "Reported recall status:",
+                        match["recall"]["recall_status"]
+                    )
+
+                if match["recall"].get("upcs"):
+                    st.write(
+                        "Recalled UPCs:",
+                        ", ".join(match["recall"]["upcs"])
+                    )
+
+                if match["recall"].get("lot_codes"):
+                    st.write(
+                        "Recalled lot codes:",
+                        ", ".join(match["recall"]["lot_codes"])
+                    )
+
+                if match["recall"].get("source_url"):
+                    st.write(
+                        "Official notice:",
+                        match["recall"]["source_url"]
+                    )
+
+                st.caption(
+                    "This notice was retrieved during a previous "
+                    "screening. Please verify the product details "
+                    "against the official recall information."
+                )
+
+                st.divider()
+
+    if screening["fda_failed_product_names"]:
+        st.warning(
+            "FDA searches could not be completed for: "
+            + ", ".join(screening["fda_failed_product_names"])
+        )
+
+    st.caption(
+        f"FDA screening searched "
+        f"{screening['distinct_product_name_count']} distinct "
+        "pantry product names and retrieved up to ten recall records "
+        "per name."
+    )
+
+    st.caption(
+        "Preliminary screening of retrieved records only. "
+        "Potential matches require independent product verification. "
+        "Zero detected matches does not establish food safety."
+    )
+
 if selected_page == "🧊 Food Safety":
     st.header("🧊 Food Safety")
     st.caption(
@@ -1863,19 +2182,25 @@ if selected_page == "🧊 Food Safety":
         "Screening runs only when you request it."
     )
 
+    pantry_items = load_user_pantry(
+        st.session_state.supabase_client
+    )
+
     if st.button(
         "🔍 Check My Pantry for Recalls",
         use_container_width=True,
         key="check_pantry_recalls"
     ):
-        st.session_state.pop("pantry_recall_screening", None)
-
-        pantry_items = load_user_pantry(
-            st.session_state.supabase_client
+        previous_screening = st.session_state.get(
+            "pantry_recall_screening"
         )
 
-        st.write("Pantry items retrieved:", len(pantry_items))
-
+        if previous_screening is not None:
+            st.session_state["pantry_recall_screening"] = {
+                **previous_screening,
+                "screening_interrupted": True,
+            }
+    
         if pantry_items:
             usda_matches = []
             seen_matches = set()
@@ -1883,18 +2208,7 @@ if selected_page == "🧊 Food Safety":
             with st.spinner("Retrieving USDA recall records..."):
                 usda_result = get_usda_recalls()
 
-            if usda_result["error"]:
-                st.warning(
-                    "USDA recall retrieval encountered a problem. "
-                    "Available records will still be screened. "
-                    "Screening remains incomplete."
-                )
-
             if usda_result["records"]:
-                st.write(
-                    "USDA records retrieved:",
-                    len(usda_result["records"])
-                )
 
                 for item in pantry_items:
                     product = {
@@ -1921,31 +2235,6 @@ if selected_page == "🧊 Food Safety":
                                     "recall": recall,
                                 })
 
-                st.write(
-                    "USDA records flagged for review:",
-                    len(usda_matches)
-                )
-
-                if usda_matches:
-                    with st.expander("Review USDA screening results"):
-                        for match in usda_matches:
-                            st.write("Pantry item:", match["product"])
-                            st.write(
-                                "Recall:",
-                                match["recall"].get("product_description")
-                            )
-                            st.write(
-                                "Official notice:",
-                                match["recall"].get("source_url")
-                            )
-                            st.divider()
-
-                st.caption(
-                    "Preliminary screening of retrieved records only. "
-                    "A potential match requires product verification, "
-                    "and zero matches does not establish food safety."
-                )
-
             unique_product_names = sorted({
                 item["name"].strip()
                 for item in pantry_items
@@ -1963,11 +2252,6 @@ if selected_page == "🧊 Food Safety":
 
                     if result["error"]:
                         fda_errors.append(product_name)
-
-            st.write(
-                "FDA recall records retrieved:",
-                len(fda_records)
-            )
 
             fda_matches = []
             seen_fda_matches = set()
@@ -2000,11 +2284,6 @@ if selected_page == "🧊 Food Safety":
                                 "recall": recall,
                             })
 
-            st.write(
-                "FDA potential recall matches requiring verification:",
-                len(fda_matches)
-            )
-
             recall_status_priority = {
                 "ongoing": 0,
                 "unknown": 1,
@@ -2019,45 +2298,6 @@ if selected_page == "🧊 Food Safety":
                     ).strip().casefold(),
                     1
                 )
-            )
-
-            if fda_matches:
-                with st.expander("Review FDA potential recall matches"):
-                    for match in fda_matches:
-                        st.write("Pantry item:", match["product"])
-                        st.write(
-                            "Recall:",
-                            match["recall"].get("product_description")
-                        )
-                        st.write(
-                            "Recall number:",
-                            match["recall"].get("recall_number")
-                        )
-
-                        st.write(
-                            "Recall status:",
-                            match["recall"].get("recall_status", "UNKNOWN")
-                        )
-
-                        if match["recall"].get("upcs"):
-                            st.write(
-                                "Recalled UPCs:",
-                                ", ".join(match["recall"]["upcs"])
-                            )
-
-                        if match["recall"].get("lot_codes"):
-                            st.write(
-                                "Recalled lot codes:",
-                                ", ".join(match["recall"]["lot_codes"])
-                            )
-
-                        st.divider()
-
-            st.caption(
-                f"FDA screening searches {len(unique_product_names)} distinct "
-                "pantry product names and retrieves up to ten recall records "
-                "per name. Screening remains incomplete, and potential "
-                "matches require product verification."
             )
 
             flagged_item_ids = {
@@ -2079,6 +2319,19 @@ if selected_page == "🧊 Food Safety":
                 for item in pantry_items
             }
 
+            item_recall_results = preserve_previous_recall_concerns(
+                previous_screening,
+                pantry_items,
+                item_recall_results,
+            )
+
+            retained_recall_matches = preserve_previous_recall_notices(
+                previous_screening,
+                pantry_items,
+                usda_matches=usda_matches,
+                fda_matches=fda_matches,
+            )
+
             st.session_state["pantry_recall_screening"] = {
                 "screened_at": datetime.now(timezone.utc).isoformat(),
                 "pantry_item_ids": sorted(
@@ -2093,22 +2346,29 @@ if selected_page == "🧊 Food Safety":
                 "fda_records_checked": len(fda_records),
                 "fda_name_overlaps": len(fda_matches),
                 "fda_searches_failed": len(fda_errors),
+                "pantry_item_details": {
+                    item["id"]: item.copy()
+                    for item in pantry_items
+                },
+                "usda_matches": usda_matches,
+                "fda_matches": fda_matches,
+                "retained_recall_matches": retained_recall_matches,
+                "fda_failed_product_names": fda_errors,
+                "distinct_product_name_count": len(unique_product_names),
                 "item_recall_results": item_recall_results,
                 "status": "INCOMPLETE",
             }
 
-            st.write(
-                "FDA searches that could not be completed:",
-                len(fda_errors)
-            )
-
-            st.caption(
-                "FDA searches use pantry product names. Retrieved records "
-                "are not confirmed matches to your specific products."
-            )
-
         else:
             st.info("Your pantry is empty. Add an item before screening.")
+
+    screening = st.session_state.get("pantry_recall_screening")
+
+    if screening:
+        render_pantry_recall_results(
+            screening,
+            pantry_items
+        )
 
     storage_column, recall_column = st.columns(2, gap="large")
 
@@ -2553,19 +2813,67 @@ if selected_page == "🍳 Recipes":
         ]
 
         if excluded_pantry_items:
-            st.warning(
-                "The following pantry batches are excluded "
-                "from recipe recommendations."
+            st.info(
+                "The following pantry items are temporarily "
+                "excluded from recipe recommendations. "
+                "Review the details below for more information."
             )
 
             for item in excluded_pantry_items:
-                st.write(
-                    f"**{item['name']}** | "
-                    f"Brand: {item.get('brand') or 'Unknown'} | "
-                    f"UPC: {item.get('upc') or 'Unknown'} | "
-                    f"Lot: {item.get('lot_code') or 'Unknown'} | "
-                    f"Batch ID: {item['id']}"
-                )
+                render_pantry_item_identity(item)
+
+                recall_result = item_recall_results.get(item["id"], {})
+
+                if recall_result.get("previous_concern_retained"):
+                    st.caption(
+                        "A potential recall concern from a previous "
+                        "screening still requires verification."
+                    )
+
+                elif recall_result.get("status") == "RECALLED":
+                    st.caption(
+                        "A recall concern has been identified "
+                        "for this product."
+                    )
+
+                elif recall_result.get("status") == "POSSIBLE_MATCH":
+                    st.caption(
+                        "A potential recall match requires "
+                        "verification against your product details."
+                    )
+
+                if (
+                    recall_result.get("fda_retrieval_failed")
+                    and recall_result.get("usda_retrieval_failed")
+                ):
+                    st.caption(
+                        "Recall information could not be retrieved "
+                        "from either source. Please repeat screening."
+                    )
+
+                if not recall_result:
+                    st.caption(
+                        "Recall screening information is unavailable "
+                        "for this pantry item."
+                    )
+
+                if (
+                    is_recipe_eligible(
+                        recall_result,
+                        acknowledge_incomplete=True,
+                    )
+                    and not is_pantry_batch_recipe_eligible(
+                        item,
+                        pantry_items,
+                        item_recall_results,
+                        acknowledge_incomplete=True,
+                    )
+                ):
+                    st.caption(
+                        "Additional product identification details "
+                        "may help distinguish this item from another "
+                        "excluded batch of the same ingredient."
+                    )
 
                 priority_result = item_priority_results.get(item["id"])
 
@@ -2578,6 +2886,7 @@ if selected_page == "🍳 Recipes":
 
                     if priority_result.get("storage_range_exceeded"):
                         st.caption("Supported storage range exceeded.")
+                st.divider()
 
             st.caption(
                 "Batches may be excluded due to recall concerns, "

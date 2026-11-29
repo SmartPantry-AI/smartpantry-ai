@@ -4,6 +4,8 @@ from modules.recall_checker import build_pantry_recall_fingerprint
 from modules.recall_checker import is_recall_screening_current
 from modules.recall_checker import get_usda_recalls
 from modules.recall_checker import is_recipe_eligible
+from modules.recall_checker import preserve_previous_recall_concerns
+from modules.recall_checker import preserve_previous_recall_notices
 
 from datetime import datetime, timedelta, timezone
 
@@ -1726,5 +1728,689 @@ def test_recipe_eligibility_with_usda_failure():
         acknowledge_incomplete=True
     )
 
+def test_preserve_previous_recall_concern_after_fda_failure():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+            "brand": None,
+            "upc": None,
+            "lot_code": None,
+        }
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+                "fda_retrieval_failed": False,
+                "usda_retrieval_failed": False,
+            }
+        },
+    }
+
+    current_results = {
+        39: {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+            "fda_retrieval_failed": True,
+            "usda_retrieval_failed": False,
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        pantry,
+        current_results,
+    )
+
+    assert results[39]["status"] == "POSSIBLE_MATCH"
+    assert results[39]["previous_concern_retained"] is True
+    assert results[39]["fda_retrieval_failed"] is True
+
+    assert not is_recipe_eligible(
+        results[39],
+        acknowledge_incomplete=True,
+    )
+
+    assert current_results[39]["status"] == "NO_MATCH"
+
+def test_preserve_previous_recall_concern_after_limited_search():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+            "brand": None,
+            "upc": None,
+            "lot_code": None,
+        }
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    current_results = {
+        39: {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+            "fda_retrieval_failed": False,
+            "usda_retrieval_failed": False,
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        pantry,
+        current_results,
+    )
+
+    assert results[39]["status"] == "POSSIBLE_MATCH"
+    assert results[39]["previous_concern_retained"] is True
+
+    assert not is_recipe_eligible(
+        results[39],
+        acknowledge_incomplete=True,
+    )
+
+def test_preserve_recall_concern_after_quantity_change():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+            "quantity": 1,
+            "brand": None,
+            "upc": None,
+            "lot_code": None,
+        }
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    pantry[0]["quantity"] = 3
+
+    current_results = {
+        39: {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        pantry,
+        current_results,
+    )
+
+    assert results[39]["status"] == "POSSIBLE_MATCH"
+    assert results[39]["previous_concern_retained"] is True
+
+def test_previous_recall_concern_not_transferred_to_changed_identity():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+            "brand": "Test Brand",
+            "upc": "123456789012",
+            "lot_code": None,
+        }
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    pantry[0]["upc"] = "987654321098"
+
+    current_results = {
+        39: {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        pantry,
+        current_results,
+    )
+
+    assert results[39]["status"] == "NO_MATCH"
+    assert not results[39].get("previous_concern_retained")
+
+    assert not is_recipe_eligible(
+        results[39],
+        acknowledge_incomplete=False,
+    )
+
+def test_deleted_batch_recall_concern_not_transferred():
+    previous_pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+        }
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            previous_pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    current_pantry = [
+        {
+            "id": 40,
+            "name": "Spinach",
+        }
+    ]
+
+    current_results = {
+        40: {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        current_pantry,
+        current_results,
+    )
+
+    assert 39 not in results
+    assert results[40]["status"] == "NO_MATCH"
+    assert not results[40].get("previous_concern_retained")
+
+def test_recall_preservation_without_previous_screening():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+        }
+    ]
+
+    current_results = {
+        39: {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        None,
+        pantry,
+        current_results,
+    )
+
+    assert results == current_results
+    assert results is not current_results
+    assert results[39] is not current_results[39]
+
+def test_new_recall_concern_overrides_previous_no_match():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "NO_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    current_results = {
+        39: {
+            "status": "POSSIBLE_MATCH",
+            "check_status": "INCOMPLETE",
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        pantry,
+        current_results,
+    )
+
+    assert results[39]["status"] == "POSSIBLE_MATCH"
+    assert not results[39].get("previous_concern_retained")
+
+    assert not is_recipe_eligible(
+        results[39],
+        acknowledge_incomplete=True,
+    )
+
+def test_recall_concern_survives_repeated_screenings():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "POSSIBLE_MATCH",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    for _ in range(3):
+        current_results = {
+            39: {
+                "status": "NO_MATCH",
+                "check_status": "INCOMPLETE",
+                "fda_retrieval_failed": True,
+            }
+        }
+
+        results = preserve_previous_recall_concerns(
+            screening,
+            pantry,
+            current_results,
+        )
+
+        assert results[39]["status"] == "POSSIBLE_MATCH"
+        assert results[39]["previous_concern_retained"] is True
+
+        assert not is_recipe_eligible(
+            results[39],
+            acknowledge_incomplete=True,
+        )
+
+        screening["item_recall_results"] = results
+
+def test_preservation_prevents_recalled_status_downgrade():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "item_recall_results": {
+            39: {
+                "status": "RECALLED",
+                "check_status": "INCOMPLETE",
+            }
+        },
+    }
+
+    current_results = {
+        39: {
+            "status": "POSSIBLE_MATCH",
+            "check_status": "INCOMPLETE",
+        }
+    }
+
+    results = preserve_previous_recall_concerns(
+        previous_screening,
+        pantry,
+        current_results,
+    )
+
+    assert results[39]["status"] == "RECALLED"
+    assert results[39]["previous_concern_retained"] is True
+
+    assert not is_recipe_eligible(
+        results[39],
+        acknowledge_incomplete=True,
+    )
+
+  
+def test_preserve_previous_fda_recall_notice():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    previous_screening = {
+        "screened_at": "2026-11-29T01:00:00+00:00",
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "pantry_item_details": {
+            39: pantry[0].copy()
+        },
+        "usda_matches": [],
+        "fda_matches": [
+            {
+                "item_id": 39,
+                "product": "Spinach",
+                "recall": {
+                    "recall_number": "TEST-001",
+                    "product_description": "Test frozen spinach",
+                },
+            }
+        ],
+    }
+
+    retained = preserve_previous_recall_notices(
+        previous_screening,
+        pantry,
+        usda_matches=[],
+        fda_matches=[],
+    )
+
+    assert len(retained) == 1
+    assert retained[0]["item_id"] == 39
+    assert retained[0]["source"] == "FDA"
+    assert retained[0]["recall"]["recall_number"] == "TEST-001"
+
+    assert retained[0]["detected_at"] == (
+        "2026-11-29T01:00:00+00:00"
+    )
+
+    assert retained[0]["pantry_item_details"] == pantry[0]
+
+
+def test_preserve_previous_usda_recall_notice():
+    pantry = [
+        {"id": 41, "name": "Chicken breast"}
+    ]
+
+    previous_screening = {
+        "screened_at": "2026-11-29T01:00:00+00:00",
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "pantry_item_details": {
+            41: pantry[0].copy()
+        },
+        "fda_matches": [],
+        "usda_matches": [
+            {
+                "item_id": 41,
+                "product": "Chicken breast",
+                "recall": {
+                    "recall_id": "USDA-TEST-001",
+                    "product_description": "Test chicken product",
+                },
+            }
+        ],
+    }
+
+    retained = preserve_previous_recall_notices(
+        previous_screening,
+        pantry,
+        usda_matches=[],
+        fda_matches=[],
+    )
+
+    assert len(retained) == 1
+    assert retained[0]["item_id"] == 41
+    assert retained[0]["source"] == "USDA"
+    assert retained[0]["recall"]["recall_id"] == "USDA-TEST-001"
+
+    assert retained[0]["detected_at"] == (
+        "2026-11-29T01:00:00+00:00"
+    )
+
+    assert retained[0]["pantry_item_details"] == pantry[0]
+
+def test_rediscovered_recall_notice_not_duplicated():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    match = {
+        "item_id": 39,
+        "product": "Spinach",
+        "recall": {
+            "recall_number": "TEST-001",
+            "product_description": "Test frozen spinach",
+        },
+    }
+
+    previous_screening = {
+        "screened_at": "2026-11-29T01:00:00+00:00",
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "usda_matches": [],
+        "fda_matches": [match],
+    }
+
+    retained = preserve_previous_recall_notices(
+        previous_screening,
+        pantry,
+        usda_matches=[],
+        fda_matches=[match],
+    )
+
+    assert retained == []
+
+def test_historical_recall_notice_survives_repeated_screenings():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+            "quantity": 1,
+        }
+    ]
+
+    original_timestamp = "2026-11-29T01:00:00+00:00"
+
+    screening = {
+        "screened_at": original_timestamp,
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "pantry_item_details": {
+            39: pantry[0].copy()
+        },
+        "usda_matches": [],
+        "fda_matches": [
+            {
+                "item_id": 39,
+                "product": "Spinach",
+                "recall": {
+                    "recall_number": "TEST-001",
+                    "product_description": "Test frozen spinach",
+                },
+            }
+        ],
+    }
+
+    pantry[0]["quantity"] = 3
+
+    for hour in (2, 3, 4):
+        retained = preserve_previous_recall_notices(
+            screening,
+            pantry,
+            usda_matches=[],
+            fda_matches=[],
+        )
+
+        assert len(retained) == 1
+        assert retained[0]["source"] == "FDA"
+        assert retained[0]["detected_at"] == original_timestamp
+        assert retained[0]["pantry_item_details"]["quantity"] == 1
+        assert retained[0]["recall"]["recall_number"] == "TEST-001"
+
+        screening = {
+            "screened_at": f"2026-11-29T0{hour}:00:00+00:00",
+            "pantry_fingerprint": build_pantry_recall_fingerprint(
+                pantry
+            ),
+            "pantry_item_details": {
+                39: pantry[0].copy()
+            },
+            "usda_matches": [],
+            "fda_matches": [],
+            "retained_recall_matches": retained,
+        }
+
+def test_historical_notice_not_transferred_to_changed_identity():
+    pantry = [
+        {
+            "id": 39,
+            "name": "Spinach",
+            "brand": "Test Brand A",
+        }
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "fda_matches": [
+            {
+                "item_id": 39,
+                "product": "Spinach",
+                "recall": {
+                    "recall_number": "TEST-001",
+                    "product_description": "Test frozen spinach",
+                },
+            }
+        ],
+    }
+
+    pantry[0]["brand"] = "Test Brand B"
+
+    retained = preserve_previous_recall_notices(
+        previous_screening,
+        pantry,
+        usda_matches=[],
+        fda_matches=[],
+    )
+
+    assert retained == []
+
+def test_historical_notice_not_transferred_to_new_batch():
+    previous_pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    previous_screening = {
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            previous_pantry
+        ),
+        "fda_matches": [
+            {
+                "item_id": 39,
+                "product": "Spinach",
+                "recall": {
+                    "recall_number": "TEST-001",
+                    "product_description": "Test frozen spinach",
+                },
+            }
+        ],
+    }
+
+    current_pantry = [
+        {"id": 40, "name": "Spinach"}
+    ]
+
+    retained = preserve_previous_recall_notices(
+        previous_screening,
+        current_pantry,
+        usda_matches=[],
+        fda_matches=[],
+    )
+
+    assert retained == []
+
+def test_historical_notice_preservation_without_history():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    retained = preserve_previous_recall_notices(
+        None,
+        pantry,
+        usda_matches=[],
+        fda_matches=[],
+    )
+
+    assert retained == []
+
+def test_interrupted_recall_screening_is_not_current():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    screening = {
+        "screened_at": "2026-11-29T01:00:00+00:00",
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "screening_interrupted": True,
+    }
+
+    reference_time = datetime(
+        2026, 11, 29, 2, 0, tzinfo=timezone.utc
+    )
+
+    assert not is_recall_screening_current(
+        screening,
+        pantry,
+        as_of=reference_time,
+    )
+
+def test_completed_recall_screening_remains_current():
+    pantry = [
+        {"id": 39, "name": "Spinach"}
+    ]
+
+    screening = {
+        "screened_at": "2026-11-29T01:00:00+00:00",
+        "pantry_fingerprint": build_pantry_recall_fingerprint(
+            pantry
+        ),
+        "screening_interrupted": False,
+    }
+
+    reference_time = datetime(
+        2026, 11, 29, 2, 0, tzinfo=timezone.utc
+    )
+
+    assert is_recall_screening_current(
+        screening,
+        pantry,
+        as_of=reference_time,
+    )
 
 

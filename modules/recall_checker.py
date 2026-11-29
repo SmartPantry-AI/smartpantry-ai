@@ -610,12 +610,157 @@ def build_pantry_recall_fingerprint(pantry_items):
         for item in pantry_items
     }
 
+def preserve_previous_recall_concerns(
+    previous_screening, pantry_items, current_results
+):
+    """Retain unresolved recall concerns for unchanged pantry identities."""
+
+    results = {
+        item_id: result.copy()
+        for item_id, result in current_results.items()
+    }
+
+    if not isinstance(previous_screening, dict):
+        return results
+
+    previous_fingerprint = previous_screening.get(
+        "pantry_fingerprint", {}
+    )
+
+    previous_results = previous_screening.get(
+        "item_recall_results", {}
+    )
+
+    current_fingerprint = build_pantry_recall_fingerprint(
+        pantry_items
+    )
+
+    for item_id, identity in current_fingerprint.items():
+        if item_id not in results:
+            continue
+
+        if previous_fingerprint.get(item_id) != identity:
+            continue
+
+        previous_result = previous_results.get(item_id, {})
+        previous_status = previous_result.get("status")
+
+        if previous_status not in ("POSSIBLE_MATCH", "RECALLED"):
+            continue
+
+        current_status = results[item_id].get("status")
+
+        if current_status == "RECALLED":
+            continue
+
+        if (
+            current_status == "POSSIBLE_MATCH"
+            and previous_status == "POSSIBLE_MATCH"
+        ):
+            continue
+
+        results[item_id]["status"] = previous_status
+        results[item_id]["previous_concern_retained"] = True
+
+    return results
+
+def preserve_previous_recall_notices(
+    previous_screening,
+    pantry_items,
+    *,
+    usda_matches,
+    fda_matches,
+):
+    """Retain historical recall notices for unchanged pantry identities."""
+
+    if not isinstance(previous_screening, dict):
+        return []
+
+    previous_fingerprint = previous_screening.get(
+        "pantry_fingerprint", {}
+    )
+
+    current_fingerprint = build_pantry_recall_fingerprint(
+        pantry_items
+    )
+
+    previous_item_details = previous_screening.get(
+        "pantry_item_details", {}
+    )
+
+    def notice_key(match, source):
+        recall = match["recall"]
+
+        identifier = (
+            recall.get("recall_id")
+            if source == "USDA"
+            else recall.get("recall_number")
+        )
+
+        return (
+            match["item_id"],
+            source,
+            identifier or recall.get("product_description"),
+        )
+
+    current_keys = {
+        notice_key(match, source)
+        for source, matches in (
+            ("USDA", usda_matches),
+            ("FDA", fda_matches),
+        )
+        for match in matches
+    }
+
+    historical_matches = list(
+        previous_screening.get("retained_recall_matches", [])
+    )
+
+    for source, field in (
+        ("USDA", "usda_matches"),
+        ("FDA", "fda_matches"),
+    ):
+        for match in previous_screening.get(field, []):
+            historical_matches.append({
+                **match,
+                "source": source,
+                "detected_at": previous_screening.get("screened_at"),
+                "pantry_item_details": previous_item_details.get(
+                    match["item_id"]
+                ),
+            })
+
+    retained = []
+    seen_keys = set()
+
+    for match in historical_matches:
+        item_id = match["item_id"]
+
+        if item_id not in current_fingerprint:
+            continue
+
+        if previous_fingerprint.get(item_id) != current_fingerprint[item_id]:
+            continue
+
+        key = notice_key(match, match["source"])
+
+        if key in current_keys or key in seen_keys:
+            continue
+
+        retained.append(match.copy())
+        seen_keys.add(key)
+
+    return retained
+
 def is_recall_screening_current(
     screening, pantry_items, *, as_of=None
 ):
     """Validate pantry identities and recall screening age."""
 
     if not isinstance(screening, dict) or not pantry_items:
+        return False
+
+    if screening.get("screening_interrupted"):
         return False
 
     if screening.get("pantry_fingerprint") != (

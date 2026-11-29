@@ -35,6 +35,7 @@ The integration is designed to:
 | `tests/test_recall_checker.py` | Recall screening regression tests |
 | `tests/test_recipe_recommender.py` | Recipe eligibility and ranking regression tests |
 | `tests/test_recipe_integration.py` | Integrated recommendation pipeline tests |
+| `tests/test_recall_app_integration.py` | Streamlit application testing, recall concern preservation, navigation persistence, and recipe exclusion presentation |
 
 ### External Data Sources
 
@@ -74,6 +75,56 @@ The 24-hour window is an application policy, not an official food safety standar
 | Ambiguous identity between affected batches | Apply conservative exclusion | PASS |
 
 Acknowledgment of incomplete screening does not override detected recall concerns.
+
+### 3.3 Previous Recall Concern Preservation
+
+Recall screening was refined to prevent previously detected recall concerns from being silently removed during subsequent limited or unsuccessful retrieval attempts.
+
+Previous concerns are retained when the pantry batch identifier and recall-relevant product identity remain unchanged.
+
+| Validation Scenario | Expected Application Behavior | Status |
+|---|---|---|
+| Subsequent FDA retrieval failure | Preserve previous recall concern | PASS |
+| Subsequent limited screening returns no match | Preserve previous recall concern | PASS |
+| Pantry quantity changes | Preserve concern for unchanged product identity | PASS |
+| Recall-relevant product identity changes | Do not automatically transfer previous concern | PASS |
+| Pantry batch is removed | Do not transfer concern to another batch | PASS |
+| First screening without previous results | Evaluate current screening normally | PASS |
+| New recall concern is detected | Apply current recall restriction | PASS |
+| Repeated screening attempts | Preserve unresolved previous concern | PASS |
+| Previous confirmed recall status | Prevent downgrade to a less restrictive status | PASS |
+
+Retained recall concerns continue to restrict recipe eligibility even when incomplete screening is acknowledged.
+
+### 3.4 Historical Recall Notice Preservation
+
+Previously retrieved recall notices remain available for product verification when an unresolved concern is retained.
+
+| Validation Scenario | Status |
+|---|---|
+| Previous FDA notice retained | PASS |
+| Previous USDA notice retained | PASS |
+| Rediscovered notice is not duplicated | PASS |
+| Retained notice preserves its recorded retrieval timestamp across repeated retention | PASS |
+| Changed product identity does not inherit previous notice | PASS |
+| Removed pantry batch does not retain an active notice | PASS |
+| First screening does not generate historical notices | PASS |
+
+Historical notices are displayed separately from newly retrieved matches to avoid overstating the results of the latest screening.
+
+### 3.5 Interrupted Screening Protection
+
+Previous screening results remain available for review if a new screening attempt is interrupted.
+
+An interrupted screening is not accepted as current screening for recipe eligibility.
+
+| Validation | Status |
+|---|---|
+| Interrupted screening is rejected as current | PASS |
+| Previous screening information remains available for review | PASS |
+
+Recall concern preservation is currently session-based. It does not provide permanent recall history, independent product clearance, or a verified recall resolution mechanism.
+
 
 ## 4. Storage Eligibility and Use-Soon Priority
 
@@ -303,15 +354,96 @@ Original pantry batches were retained.
 
 **Cleanup status:** PASS
 
+### 8.9 Screening Persistence and Navigation
+
+Initial live validation identified a presentation issue in which Food Safety screening results disappeared after navigating to another application page, although the Recipes page continued to recognize the screening state.
+
+The application was refined to preserve screening results within the authenticated session and render them independently of the screening button.
+
+| Validation | Status |
+|---|---|
+| Screening results remain visible after returning to Food Safety | PASS |
+| Previous screening timestamp remains unchanged during navigation | PASS |
+| Retrieved recall details remain available for review | PASS |
+| Navigation does not require repeated recall retrieval | PASS |
+| Pantry changes invalidate screening eligibility | PASS |
+| Outdated screening results remain available for review | PASS |
+| Recipe retrieval remains disabled when screening is outdated | PASS |
+
+### 8.10 Screening Timestamp Presentation
+
+Screening timestamps are stored in UTC and converted for presentation using the browser's reported timezone.
+
+Live validation confirmed that the screening timestamp was displayed in Central Standard Time (CST), consistent with the testing environment.
+
+UTC is used as a fallback when the browser timezone is unavailable or unsupported.
+
+The `tzdata` dependency was added to support timezone conversion across operating systems, including Windows.
+
+### 8.11 Human-Readable Pantry Identification
+
+Recall review presentation was refined to display recognizable pantry information rather than relying on internal database identifiers.
+
+Displayed information includes available:
+
+- Ingredient or product name
+- Quantity and unit
+- Storage location
+- Brand
+- UPC
+- Lot code
+- Purchase date
+- Package expiration or use-by date
+- Preparation date
+- Opening date
+- Thawing date
+
+Missing product identification information is communicated to the user without inventing unavailable metadata.
+
+Live validation confirmed the revised presentation for an asparagus pantry batch.
+
+### 8.12 Partial Recall Retrieval Failure
+
+A subsequent live screening demonstrated that external recall retrieval may fail for individual product names.
+
+| Metric | Observed Result |
+|---|---:|
+| Pantry batches | 18 |
+| Distinct pantry product names | 14 |
+| USDA records retrieved | 50 |
+| USDA potential matches | 0 |
+| FDA records retrieved | 20 |
+| FDA potential matches | 2 |
+| FDA product searches that could not be completed | 12 |
+
+During this screening, a previously detected spinach recall concern was no longer reflected in the newly calculated recommendation restrictions because its FDA retrieval had failed.
+
+This observation identified a gap in recall concern preservation.
+
+The application was subsequently refined to retain unresolved previous recall concerns for unchanged pantry batch identities and preserve previously retrieved notices for review.
+
+The corrective behavior was validated through automated regression testing and mocked Streamlit application integration tests.
+
+No additional live API requests were required to reproduce the retrieval failure scenario.
+
+### 8.13 Validation Scope
+
+Live testing confirmed screening persistence, timestamp presentation, screening invalidation, and human-readable recall identification.
+
+Subsequent recall concern preservation and recipe exclusion presentation refinements were validated using controlled automated tests.
+
+Final browser-level visual review of these subsequent refinements remains pending.
+
+
 ## 9. Automated Regression Results
 
 ### Execution Command
 
 ```powershell
-python -m pytest tests/ -v
+python -m pytest -v
 ```
 
-### Development Checkpoints
+### 9.1 Development Checkpoints
 
 | Checkpoint | Passing Tests | Passing Subtests |
 |---|---:|---:|
@@ -319,76 +451,170 @@ python -m pytest tests/ -v
 | Recall screening foundation | 310 | 3 |
 | Recall and storage recipe integration | 388 | 3 |
 | Mocked pipeline integration | 391 | 3 |
-| Ingredient normalization and final regression | 394 | 3 |
+| Ingredient normalization and regression | 394 | 3 |
+| Recall concern and historical notice preservation | 412 | 3 |
+| Streamlit application integration | 414 | 3 |
+| Recipe exclusion presentation and final regression | 415 | 3 |
 
-### Final Targeted Results
+### 9.2 Final Targeted Results
 
 | Test File | Passing Tests |
 |---|---:|
-| `tests/test_recall_checker.py` | 80 |
+| `tests/test_recall_checker.py` | 98 |
 | `tests/test_recipe_recommender.py` | 100 |
 | `tests/test_recipe_integration.py` | 3 |
+| `tests/test_recall_app_integration.py` | 3 |
 
-### Final Full Regression
+### 9.3 Streamlit Application Integration Testing
 
-- Passing tests: 394
+Streamlit AppTest was used to validate application behavior through controlled session state, simulated user interactions, and mocked external dependencies.
+
+| Test | Objective | Status |
+|---|---|---|
+| `test_mocked_food_safety_page` | Verify authenticated Food Safety page initialization | PASS |
+| `test_recall_concern_survives_retrieval_failure` | Verify recall concern preservation, historical notice presentation, navigation persistence, and restricted recipe retrieval | PASS |
+| `test_recipe_exclusion_explanations` | Verify user-facing explanations for excluded pantry batches | PASS |
+
+The recall preservation integration test simulated an initial potential spinach recall match followed by an unsuccessful FDA retrieval attempt.
+
+The application retained the previous concern, preserved the historical recall notice, and continued to exclude spinach from recipe recommendations.
+
+Acknowledgment of incomplete screening allowed eligible rice to be submitted to the mocked Spoonacular retrieval function without overriding the retained spinach restriction.
+
+The returned recipe containing excluded spinach was also removed from the displayed recommendations.
+
+Navigation back to Food Safety preserved the screening timestamp and historical recall information without initiating additional recall retrieval.
+
+### 9.4 Recipe Exclusion Presentation
+
+The application was refined to provide specific explanations for temporarily excluded pantry batches.
+
+| Presentation Requirement | Status |
+|---|---|
+| Human-readable pantry identification | PASS |
+| Removal of internal batch IDs from exclusion presentation | PASS |
+| Retained previous recall concern explanation | PASS |
+| Potential recall match explanation | PASS |
+| Ambiguous product identity explanation | PASS |
+| Dual-source retrieval failure explanation | PASS |
+| Passed package date explanation | PASS |
+| Exceeded supported storage range explanation | PASS |
+
+Presentation assertions verify that expected messages appear in the application output. They do not independently verify the visual association of every message with its corresponding pantry batch.
+
+The application integration tests used mocked external dependencies and did not require live FDA, USDA, Spoonacular, or Supabase requests.
+
+### 9.5 Dependency Verification
+
+The requirements file was reviewed to confirm the presence of dependencies required by the updated integration.
+
+- `streamlit>=1.65.0` establishes the tested Streamlit version as the minimum supported version.
+- `tzdata` supports timezone database availability across operating systems.
+- `pytest` supports automated regression testing.
+
+Dependency compatibility was checked using:
+
+```powershell
+python -m pip check
+```
+
+Observed output:
+
+```text
+No broken requirements found.
+```
+
+**Dependency verification status:** PASS
+
+This verification applies to the installed development environment. The requirements file does not fully pin all dependency versions.
+
+### 9.6 Final Full Regression
+
+- Passing tests: 415
 - Passing subtests: 3
 - Failed tests: 0
-- Additional passing tests compared with baseline: 97
-- Increase in passing test count: 32.7%
+- Additional passing tests compared with baseline: 118
+- Increase in passing test count: 39.7%
 
 The increase represents automated test count growth, not a measured increase in code coverage or prediction accuracy.
 
 **Overall automated regression status:** PASS
 
+
 ## 10. Known Limitations and Pending Refinements
 
-### Recall Screening
+### 10.1 Recall Screening
 
 - FDA retrieval is limited to the configured number of records per product name.
+- External recall retrieval may be incomplete, unavailable, or unsuccessful for individual products.
 - Potential recall matches require independent product verification.
 - Missing brand, UPC, and lot information limits product-specific matching.
 - Product identity comparisons do not establish definitive lot-level clearance.
 - A zero-match result does not guarantee food safety.
-- Screening freshness is governed by an application-defined policy.
+- Screening freshness is governed by an application-defined 24-hour policy.
 
-### Storage Guidance
+### 10.2 Recall Concern Preservation
+
+- Recall screening history and retained concerns are currently maintained within the authenticated application session.
+- Screening history is not permanently stored in Supabase.
+- Signing out, restarting the application, or losing session state may remove previous screening information.
+- Previous concerns are associated with unchanged pantry batch identifiers and recall-relevant product metadata.
+- Changing product identity or removing a pantry batch does not automatically transfer previous concerns to another batch.
+- The application does not currently provide a verified recall resolution or product clearance mechanism.
+- Previously retrieved notices are historical records and may not reflect subsequent changes to official recall information.
+
+### 10.3 Storage Guidance
 
 - Calculations depend on supported source records and available pantry metadata.
 - Unsupported conditions do not receive invented storage dates.
 - Unknown storage guidance does not establish that an ingredient is safe.
 - Package date and storage range exclusions are conservative recommendation policies.
+- Storage reminders are not guarantees of food safety or actual spoilage dates.
 
-### Recipe Recommendations
+### 10.4 Recipe Recommendations
 
 - Ingredient normalization is limited to explicitly supported aliases.
 - Existing rice aliases treat several rice varieties as interchangeable.
 - Ingredient availability is based on name matching rather than complete recipe quantity requirements.
 - Recommendation scores are relative ranking values, not safety or accuracy percentages.
-- Eligible batch listings require further visual organization.
+- Conservative identity restrictions may exclude additional batches when available metadata cannot reliably distinguish them.
 
-### Pending User Interface Refinements
+### 10.5 User Interface and Validation Limitations
 
-During live validation, the Food Safety page was observed to lose its displayed screening results after navigation, requiring another screening to review them.
+The following interface refinements were completed:
 
-The Recipes page continued to recognize the existing screening state, indicating that screening eligibility persisted even though the Food Safety results display did not.
+- Screening result persistence across page navigation.
+- Browser-local screening timestamp presentation.
+- Identification of outdated and interrupted screening results.
+- Review of previously retrieved recall notices without repeated API requests.
+- Human-readable pantry batch identification.
+- Specific explanations for recipe exclusion conditions.
 
-The following refinements remain pending:
+Remaining refinements include:
 
-- Preserve displayed recall screening results across page navigation.
-- Display the most recent screening date and time.
-- Clearly identify outdated screening results.
-- Allow review of previous results without unnecessary repeated API requests.
-- Improve recipe card organization.
-- Separate pantry coverage from use-soon priority in the recommendation display.
-- Improve batch-level eligibility and exclusion explanations.
-- Display applicable priority dates and their sources.
+- Further visual organization of recipe cards and eligible batch listings.
+- Clearer separation of pantry coverage and use-soon priority contributions.
+- Improved presentation of applicable priority dates and their sources.
+- Final browser-level visual review of the latest recall preservation and recipe exclusion presentation changes.
 
-### Remaining Integration Work
+Pantry batches with identical visible metadata may remain difficult for users to distinguish.
 
-Mochi's integration with the updated recall and recipe eligibility pipeline requires separate implementation and validation.
+Automated presentation tests verify the presence of expected application messages but do not replace complete browser-level visual validation.
 
-Final notebook updates and master integration notebook validation remain pending.
+### 10.6 Dependency Reproducibility
+
+The installed development environment passed dependency compatibility verification.
+
+However, the requirements file does not fully pin all dependency versions. Future dependency releases may introduce compatibility changes.
+
+### 10.7 Remaining Integration Work
+
+- Integrate Mochi with the updated recall and recipe eligibility pipeline.
+- Update affected module notebooks.
+- Update and validate the master integration notebook.
+- Complete final application validation and presentation preparation.
+
+These limitations define the current prototype scope and should not be interpreted as production food safety certification or comprehensive recall verification.
 
 ## 11. Conclusion
 
