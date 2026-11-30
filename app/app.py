@@ -875,7 +875,7 @@ if selected_page == "🏠 Home":
 
         with st.container(border=True):
             welcome_text, welcome_art = st.columns(
-                [2, 1],
+                [1.7, 1.3],
                 gap="medium",
                 vertical_alignment="center"
             )
@@ -883,17 +883,24 @@ if selected_page == "🏠 Home":
             with welcome_text:
                 st.subheader("Welcome to your kitchen! 💜")
                 st.write(
-                    "Smarter choices. Less waste. "
-                    "Let's make something great today!"
+                    "Know what you have, discover what to cook, "
+                    "and make the most of your food."
+                )
+                st.caption(
+                    "Smarter choices. Less waste. More possibilities."
                 )
 
             with welcome_art:
                 st.image(
                     PROJECT_ROOT / "assets" / "mochi_avatar_transparent.png",
-                    width=180
+                    width=220
                 )
 
-        total_quantity = sum(item["quantity"] for item in pantry_items)
+        unique_foods = len({
+            item["name"].strip().lower()
+            for item in pantry_items
+        })
+
         items_column, quantity_column = st.columns(2, gap="large")
 
         with items_column:
@@ -903,14 +910,27 @@ if selected_page == "🏠 Home":
 
         with quantity_column:
             with st.container(border=True):
-                st.metric("📦 Recorded Quantity", total_quantity)
-                st.caption("Combined quantities across all units")
+                st.metric("🌿 Unique Foods", unique_foods)
+                st.caption("Different foods in your pantry")
 
         st.divider()
         st.subheader("⚡ Quick Actions")
 
-        pantry_action, scan_action = st.columns(2, gap="large")
-        safety_action, mochi_action = st.columns(2, gap="large")
+        home_action, pantry_action, scan_action = st.columns(
+            3, gap="medium"
+        )
+
+        safety_action, recipes_action, mochi_action = st.columns(
+            3, gap="medium"
+        )
+
+        with home_action:
+            st.button(
+                "🏠 Home",
+                use_container_width=True,
+                disabled=True,
+                key="home_current_page"
+            )
 
         with pantry_action:
             st.button(
@@ -921,6 +941,7 @@ if selected_page == "🏠 Home":
                     main_navigation="🥕 My Pantry"
                 )
             )
+
         with scan_action:
             st.button(
                 "📷 Scan Food",
@@ -941,6 +962,16 @@ if selected_page == "🏠 Home":
                 )
             )
 
+        with recipes_action:
+            st.button(
+                "🍳 Recipes",
+                use_container_width=True,
+                type="primary",
+                on_click=lambda: st.session_state.update(
+                    main_navigation="🍳 Recipes"
+                )
+            )
+
         with mochi_action:
             st.button(
                 "🍡 Mochi AI",
@@ -950,6 +981,7 @@ if selected_page == "🏠 Home":
                     main_navigation="🍡 Mochi AI"
                 )
             )
+
         
         st.divider()
         st.subheader("🥕 Your Pantry at a Glance")
@@ -961,9 +993,23 @@ if selected_page == "🏠 Home":
 
         if pantry_items:
             for item in pantry_items[:5]:
+                food_icon = get_food_icon(item["name"])
+
                 with st.container(border=True):
-                    st.write(f"🥕 **{item['name'].title()}**")
-                    st.caption(f"Quantity: {item['quantity']} {item['unit']}")
+                    food_column, amount_column = st.columns(
+                        [2, 1],
+                        vertical_alignment="center"
+                    )
+
+                    with food_column:
+                        st.markdown(
+                            f"{food_icon} **{item['name'].title()}**"
+                        )
+
+                    with amount_column:
+                        st.caption(
+                            f"{item['quantity']} {item['unit']}"
+                        )
         else:
             st.info("Your pantry is empty. Add your first ingredient!")
 
@@ -3423,12 +3469,12 @@ if selected_page == "🍡 Mochi AI":
     )
     st.divider()
 
-    left_panel, right_panel = st.columns([1.4, 1], gap="large")
+    left_panel, right_panel = st.columns([1, 2.3], gap="large")
 
     with left_panel:
         st.image(
             PROJECT_ROOT / "assets" / "mochi_avatar_transparent.png",
-            width=140
+            width=220
         )
 
         st.subheader("Meet Mochi 🍡")
@@ -3436,6 +3482,19 @@ if selected_page == "🍡 Mochi AI":
             "Your friendly kitchen companion! "
             "I'm here to help with recipes, food storage, "
             "and making the most of your pantry."
+        )
+
+        st.divider()
+        st.markdown("**✨ Try asking me...**")
+        st.markdown(
+            "- What's in my pantry?\n"
+            "- What can I cook with my ingredients?\n"
+            "- How should I store strawberries?\n"
+            "- I bought 3 apples."
+        )
+        st.caption(
+            "Mochi asks for your confirmation before "
+            "adding items to your pantry."
         )
 
    
