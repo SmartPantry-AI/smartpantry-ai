@@ -46,6 +46,41 @@ def fetch_spoonacular_recipes(ingredients):
     return recipe_data
 
 
+def fetch_spoonacular_recipe_details(recipe_id):
+    """Retrieve detailed information for a selected recipe."""
+
+    if not isinstance(recipe_id, int) or recipe_id <= 0:
+        raise ValueError("A valid recipe ID is required.")
+
+    spoonacular_url = (
+        f"https://api.spoonacular.com/recipes/"
+        f"{recipe_id}/information"
+    )
+
+    params = {
+        "apiKey": spoonacular_api_key,
+        "includeNutrition": False,
+    }
+
+    response = requests.get(
+        spoonacular_url,
+        params=params,
+        timeout=10
+    )
+
+    response.raise_for_status()
+
+    recipe_data = response.json()
+
+    if not isinstance(recipe_data, dict):
+        raise ValueError(
+            "Unexpected Spoonacular response: "
+            "expected a recipe information dictionary"
+        )
+
+    return recipe_data
+
+
 def normalize_ingredient_name(name):
     cleaned_name = name.strip().lower()
 
@@ -90,8 +125,41 @@ def convert_spoonacular_recipe(recipe):
 
     return {
         "name": recipe["title"],
-        "ingredients": ingredients
+        "ingredients": ingredients,
+        "id": recipe.get("id"),
+        "image": recipe.get("image"),
     }
+
+def convert_spoonacular_recipe_details(recipe):
+    """Convert detailed recipe ingredients for eligibility checks."""
+
+    detailed_ingredients = recipe.get("extendedIngredients")
+
+    if not isinstance(detailed_ingredients, list) or not detailed_ingredients:
+        raise ValueError(
+            "Complete recipe ingredient information is unavailable."
+        )
+
+    ingredients = []
+
+    for ingredient in detailed_ingredients:
+        if not isinstance(ingredient, dict):
+            raise ValueError("Invalid detailed recipe ingredient.")
+
+        name = ingredient.get("name")
+
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Detailed recipe ingredient name is missing.")
+
+        ingredients.append(name.strip())
+
+    return {
+        "name": recipe["title"],
+        "ingredients": ingredients,
+        "id": recipe.get("id"),
+        "image": recipe.get("image"),
+    }
+
 
 def canonical_ingredient_name(name):
     """Resolve an ingredient to its supported canonical name."""
@@ -379,6 +447,9 @@ def rank_recipes (
             "ingredients": recipe["ingredients"],
             "available_count": available_count,
             "missing_count": missing_count,
+            "pantry_coverage": pantry_coverage,
+            "id": recipe.get("id"),
+            "image": recipe.get("image"),
         }
 
         recipe_results.append(recipe_result)
