@@ -25,6 +25,60 @@ def apply_global_theme():
     st.markdown(
         f"""
         <style>
+        [data-testid="stSidebar"] {{
+            background-color: {COLORS["forest"]};
+        }}
+
+        [data-testid="stSidebar"] h1,
+        [data-testid="stSidebar"] p {{
+            color: #FFFFFF;
+        }}
+
+        [data-testid="stSidebar"] .stButton > button {{
+            background-color: {COLORS["soft_lavender"]};
+            color: {COLORS["forest"]};
+            border: none;
+            font-weight: 700;
+        }}
+
+        [data-testid="stSidebar"] .stButton > button p {{
+            color: {COLORS["forest"]};
+        }}
+
+        [data-testid="stSidebar"] .stButton > button:hover {{
+            background-color: {COLORS["sage"]};
+        }}
+
+        [data-testid="stSidebar"] [role="radiogroup"] {{
+            gap: 8px;
+        }}
+
+        [data-testid="stSidebar"] [role="radiogroup"] label {{
+            width: 100%;
+            padding: 10px 14px;
+            border-radius: 12px;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+        }}
+
+        [data-testid="stSidebar"] [role="radiogroup"] label:hover {{
+            background-color: rgba(255, 255, 255, 0.12);
+        }}
+
+        [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {{
+            background-color: {COLORS["sage"]};
+        }}
+
+        [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p {{
+            color: {COLORS["text"]};
+            font-weight: 800;
+        }}
+
+        [data-testid="stSidebar"] [role="radiogroup"] label > div:first-child {{
+            position: absolute;
+            opacity: 0;
+        }}
+
         h1, h2, h3 {{
             color: {COLORS["forest"]};
             font-weight: 750;
@@ -73,10 +127,14 @@ def apply_global_theme():
             border-radius: 16px;
         }}
 
-        [class*="st-key-recipe_card_"] [data-testid="stImage"] img {{
-            border-radius: 12px;
+        [class*="st-key-recipe_card_"] [data-testid="stImage"] {{
             width: 100%;
-            height: 180px;
+        }}
+
+        [class*="st-key-recipe_card_"] [data-testid="stImage"] img {{
+            border-radius: 16px;
+            width: 100%;
+            height: 240px;
             object-fit: contain;
         }}
 
@@ -84,10 +142,232 @@ def apply_global_theme():
             gap: 0.5rem;
         }}
 
+        .st-key-quick_pantry button {{
+            background-color: {COLORS["pantry_card"]};
+        }}
+
+        .st-key-quick_scan button {{
+            background-color: {COLORS["scan_card"]};
+        }}
+
+        .st-key-quick_safety button {{
+            background-color: {COLORS["blue"]};
+        }}
+
+        .st-key-quick_recipes button {{
+            background-color: {COLORS["recipe_card"]};
+        }}
+
+        .st-key-quick_mochi button {{
+            background-color: {COLORS["mochi_card"]};
+        }}
+
+        [class*="st-key-quick_"] button {{
+            color: {COLORS["text"]};
+            border: 1px solid rgba(37, 85, 65, 0.15);
+            min-height: 54px;
+            font-weight: 700;
+            transition: filter 0.2s ease;
+        }}
+
+        [class*="st-key-quick_"] button p {{
+            color: {COLORS["text"]};
+            font-weight: 700;
+        }}
+
+        .st-key-quick_pantry button:hover {{
+            background-color: {COLORS["pantry_card"]};
+        }}
+
+        .st-key-quick_scan button:hover {{
+            background-color: {COLORS["scan_card"]};
+        }}
+
+        .st-key-quick_safety button:hover {{
+            background-color: {COLORS["blue"]};
+        }}
+
+        .st-key-quick_recipes button:hover {{
+            background-color: {COLORS["recipe_card"]};
+        }}
+
+        .st-key-quick_mochi button:hover {{
+            background-color: {COLORS["mochi_card"]};
+        }}
+
+        [class*="st-key-quick_"] button:hover {{
+            color: {COLORS["text"]};
+            border-color: {COLORS["forest"]};
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(37, 85, 65, 0.12);
+        }}
+
+        .st-key-home_current_page button:disabled {{
+            background-color: {COLORS["forest"]};
+            color: #FFFFFF;
+            min-height: 54px;
+            opacity: 1;
+        }}
+
+        .st-key-home_current_page button:disabled p {{
+            color: #FFFFFF;
+        }}
+
+        .st-key-dashboard_entries {{
+            background-color: {COLORS["pantry_card"]};
+            border-radius: 16px;
+        }}
+
+        .st-key-dashboard_foods {{
+            background-color: {COLORS["scan_card"]};
+            border-radius: 16px;
+        }}
+
+        [class*="st-key-dashboard_"] [data-testid="stMetricValue"] {{
+            color: {COLORS["forest"]};
+            font-weight: 800;
+        }}
+
+                [class*="st-key-pantry_preview_0_"] {{
+            background-color: {COLORS["pantry_card"]};
+            border-radius: 12px;
+        }}
+
+        [class*="st-key-pantry_preview_1_"] {{
+            background-color: {COLORS["scan_card"]};
+            border-radius: 12px;
+        }}
+
+        [class*="st-key-pantry_preview_2_"] {{
+            background-color: {COLORS["recipe_card"]};
+            border-radius: 12px;
+        }}
+
+        [class*="st-key-pantry_preview_3_"] {{
+            background-color: {COLORS["mochi_card"]};
+            border-radius: 12px;
+        }}
+
+        .st-key-scan_workflow {{
+            background-color: {COLORS["soft_lavender"]};
+            border-radius: 16px;
+            padding: 8px;
+        }}
+
+        .st-key-scan_image_card {{
+            background-color: {COLORS["scan_card"]};
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        .st-key-scan_barcode_card {{
+            background-color: {COLORS["pantry_card"]};
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        [class*="st-key-mochi_tip_"] {{
+            background-color: {COLORS["mochi_card"]};
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        .st-key-food_safety_storage {{
+            background-color: {COLORS["scan_card"]};
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        .st-key-food_safety_recall {{
+            background-color: {COLORS["blue"]};
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        .st-key-recipes_welcome {{
+            background-color: {COLORS["recipe_card"]};
+            border-radius: 16px;
+            padding: 16px;
+        }}
+
+        .st-key-recipes_matching {{
+            background-color: {COLORS["pantry_card"]};
+            border-radius: 16px;
+            min-height: 130px;
+        }}
+
+        .st-key-recipes_priority {{
+            background-color: {COLORS["scan_card"]};
+            border-radius: 16px;
+            min-height: 130px;
+        }}
+
+        .st-key-recipes_safety {{
+            background-color: {COLORS["blue"]};
+            border-radius: 16px;
+            min-height: 130px;
+        }}
+
+        .st-key-recipes_mochi_tip {{
+            background-color: {COLORS["mochi_card"]};
+            border-radius: 16px;
+        }}
+
+        .st-key-mochi_profile {{
+            background-color: {COLORS["mochi_card"]};
+            border-radius: 16px;
+            padding: 16px;
+        }}
+
+        .st-key-mochi_profile [data-testid="stImage"] {{
+            display: flex;
+            justify-content: center;
+        }}
+
+        .st-key-mochi_suggestions {{
+            background-color: {COLORS["pantry_card"]};
+            border-radius: 16px;
+            padding: 16px;
+        }}
+
+        .st-key-mochi_chat_panel {{
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        .st-key-mochi_chat_panel [data-testid="stChatMessage"]:has(
+            [data-testid="stChatMessageAvatarAssistant"]
+        ) {{
+            background-color: {COLORS["mochi_card"]};
+            border-radius: 16px;
+            padding: 12px;
+        }}
+
+        .st-key-mochi_chat_panel .st-key-mochi_pantry_recommendation button {{
+            background-color: {COLORS["forest"]};
+            color: white;
+            border-radius: 12px;
+        }}
+
+        .st-key-mochi_chat_panel .st-key-mochi_pantry_recommendation button:hover {{
+            background-color: {COLORS["sage"]};
+            color: {COLORS["forest"]};
+        }}
+
         </style>
         """,
         unsafe_allow_html=True,
     )
+
+def render_mochi_tip(message, key):
+    """Display a contextual tip from Mochi."""
+
+    with st.container(
+        border=True,
+        key=f"mochi_tip_{key}"
+    ):
+        st.markdown("**🍡 Mochi's Tip**")
+        st.write(message)
 
 def get_food_icon(food_name):
     """Return an icon based on the ingredient name."""

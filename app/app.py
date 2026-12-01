@@ -80,6 +80,7 @@ from modules.barcode_lookup import identify_product
 from components.theme import (
     apply_global_theme,
     get_food_icon,
+    render_mochi_tip,
 )
 
 
@@ -912,12 +913,12 @@ if selected_page == "🏠 Home":
         items_column, quantity_column = st.columns(2, gap="large")
 
         with items_column:
-            with st.container(border=True):
-                st.metric("🥕 Pantry Items", len(pantry_items))
-                st.caption("Items currently in your pantry")
+            with st.container(border=True, key="dashboard_entries"):
+                st.metric("🥕 Pantry Entries", len(pantry_items))
+                st.caption("Inventory entries grouped by food and unit")
 
         with quantity_column:
-            with st.container(border=True):
+            with st.container(border=True, key="dashboard_foods"):
                 st.metric("🌿 Unique Foods", unique_foods)
                 st.caption("Different foods in your pantry")
 
@@ -945,6 +946,7 @@ if selected_page == "🏠 Home":
                 "🥕 My Pantry",
                 use_container_width=True,
                 type="primary",
+                key="quick_pantry",
                 on_click=lambda: st.session_state.update(
                     main_navigation="🥕 My Pantry"
                 )
@@ -955,6 +957,7 @@ if selected_page == "🏠 Home":
                 "📷 Scan Food",
                 use_container_width=True,
                 type="primary",
+                key="quick_scan",
                 on_click=lambda: st.session_state.update(
                     main_navigation="📷 Scan Food"
                 )
@@ -965,6 +968,7 @@ if selected_page == "🏠 Home":
                 "🧊 Food Safety",
                 use_container_width=True,
                 type="primary",
+                key="quick_safety",
                 on_click=lambda: st.session_state.update(
                     main_navigation="🧊 Food Safety"
                 )
@@ -975,6 +979,7 @@ if selected_page == "🏠 Home":
                 "🍳 Recipes",
                 use_container_width=True,
                 type="primary",
+                key="quick_recipes",
                 on_click=lambda: st.session_state.update(
                     main_navigation="🍳 Recipes"
                 )
@@ -985,6 +990,7 @@ if selected_page == "🏠 Home":
                 "🍡 Mochi AI",
                 use_container_width=True,
                 type="primary",
+                key="quick_mochi",
                 on_click=lambda: st.session_state.update(
                     main_navigation="🍡 Mochi AI"
                 )
@@ -996,14 +1002,17 @@ if selected_page == "🏠 Home":
 
         if pantry_items:
             st.caption(
-                f"Showing {min(len(pantry_items), 5)} of {len(pantry_items)} pantry items"
+                f"Showing {min(len(pantry_items), 5)} of {len(pantry_items)} pantry entries"
             )
 
         if pantry_items:
-            for item in pantry_items[:5]:
+            for index, item in enumerate(pantry_items[:5]):
                 food_icon = get_food_icon(item["name"])
 
-                with st.container(border=True):
+                with st.container(
+                    border=True,
+                    key=f"pantry_preview_{index % 4}_{index}"
+                ):
                     food_column, amount_column = st.columns(
                         [2, 1],
                         vertical_alignment="center"
@@ -1015,8 +1024,14 @@ if selected_page == "🏠 Home":
                         )
 
                     with amount_column:
-                        st.caption(
-                            f"{item['quantity']} {item['unit']}"
+                        quantity = item["quantity"]
+                        unit = item["unit"]
+
+                        if unit == "item" and quantity != 1:
+                            unit = "items"
+
+                        st.markdown(
+                            f"**{quantity:g} {unit}**"
                         )
         else:
             st.info("Your pantry is empty. Add your first ingredient!")
@@ -1497,14 +1512,50 @@ if selected_page == "🥕 My Pantry":
 
 if selected_page == "📷 Scan Food":
     st.header("📷 Scan Food")
-    st.caption("Identify ingredients from photos or look up products using their barcodes.")
+    st.caption(
+        "From your groceries to your digital pantry in just a few steps."
+    )
+
+    with st.container(border=True, key="scan_workflow"):
+        st.markdown("**✨ Adding food is easy!**")
+
+        capture_step, identify_step, verify_step, save_step = st.columns(4)
+
+        with capture_step:
+            st.markdown("**📷 1. Capture**")
+            st.caption("Upload a photo")
+
+        with identify_step:
+            st.markdown("**🔍 2. Identify**")
+            st.caption("Recognize your food")
+
+        with verify_step:
+            st.markdown("**✅ 3. Verify**")
+            st.caption("Review the details")
+
+        with save_step:
+            st.markdown("**📦 4. Save**")
+            st.caption("Add to your pantry")
+
     st.divider()
+
+    render_mochi_tip(
+        "Good lighting makes all the difference! Use a clear photo "
+        "of your food or barcode, and always double-check the "
+        "results before adding anything to your pantry.",
+        key="scan"
+    )
 
     image_column, barcode_column = st.columns(2, gap="large")
 
-    with image_column:
+    with image_column, st.container(
+        border=True, key="scan_image_card"
+    ):
         st.subheader("📷 Food Image Recognition")
-        st.caption("Upload a photo of food and let AI identify the ingredient.")
+        st.caption(
+            "Perfect for fresh fruits, vegetables, and unpackaged "
+            "ingredients. Upload a photo and let AI identify your food."
+        )
 
         if st.session_state.pop("image_entry_success", False):
             st.success("Ingredient successfully saved to your pantry!")
@@ -1802,9 +1853,14 @@ if selected_page == "📷 Scan Food":
                         except Exception as error:
                             st.error(f"Could not save ingredient: {error}")
 
-    with barcode_column:
+    with barcode_column, st.container(
+        border=True, key="scan_barcode_card"
+    ):
         st.subheader("📦 Barcode Product Lookup")
-        st.caption("Scan a product barcode to retrieve its details from Open Food Facts.")
+        st.caption(
+            "Perfect for packaged groceries. Upload a readable barcode "
+            "to retrieve product information from Open Food Facts."
+        )
 
         def clear_barcode_recognition():
             st.session_state.identified_barcode_product = None
@@ -2394,11 +2450,19 @@ if selected_page == "🧊 Food Safety":
     )
     st.divider()
 
-    st.subheader("🚨 Pantry Recall Screening")
-    st.caption(
-        "Check your saved pantry against available FDA and USDA recall records. "
-        "Screening runs only when you request it."
+    render_mochi_tip(
+        "Every little detail matters! When checking recalls, "
+        "compare the product name, brand, barcode, and lot "
+        "number with the official recall notice.",
+        key="food_safety"
     )
+
+    with st.container(border=True, key="food_safety_recall"):
+        st.subheader("🚨 Pantry Recall Screening")
+        st.caption(
+            "Check your saved pantry against available FDA and USDA recall records. "
+            "Screening runs only when you request it."
+        )
 
     pantry_items = load_user_pantry(
         st.session_state.supabase_client
@@ -2588,7 +2652,10 @@ if selected_page == "🧊 Food Safety":
             pantry_items
         )
 
-    storage_column = st.container(border=True)
+    storage_column = st.container(
+        border=True,
+        key="food_safety_storage"
+    )
 
     with storage_column:
         st.subheader("🧊 Food Storage Recommendations")
@@ -2601,88 +2668,94 @@ if selected_page == "🧊 Food Safety":
             "Leave unknown information unspecified."
         )
 
-        storage_food = st.text_input(
-            "Ingredient for storage guidance",
-            placeholder="e.g., apple, carrots, cheddar cheese",
-            key="storage_checker_food",
+        storage_left, storage_right = st.columns(
+            2, gap="medium"
         )
 
-        storage_location = st.selectbox(
-            "Storage location",
-            options=["", "REFRIGERATOR", "FREEZER", "PANTRY"],
-            format_func=lambda value: {
-                "": "Not specified",
-                "REFRIGERATOR": "Refrigerator",
-                "FREEZER": "Freezer",
-                "PANTRY": "Pantry / room temperature",
-            }[value],
-            key="storage_checker_location",
-        )
+        with storage_left:
+            storage_food = st.text_input(
+                "Ingredient for storage guidance",
+                placeholder="e.g., apple, carrots, cheddar cheese",
+                key="storage_checker_food",
+            )
 
-        purchase_date = st.date_input(
-            "Purchase date (optional)",
-            value=None,
-            max_value=date.today(),
-            format="MM/DD/YYYY",
-            key="storage_checker_purchase_date",
-        )
-
-        food_classification = st.selectbox(
-            "Food classification",
-            options=["", "REGULAR", "COOKED"],
-            format_func=lambda value: {
-                "": "Not specified",
-                "REGULAR": "Regular ingredient",
-                "COOKED": "Cooked food / leftovers",
-            }[value],
-            key="storage_checker_food_classification",
-        )
-
-        prepared_date = None
-
-        if food_classification == "COOKED":
-            prepared_date = st.date_input(
-                "Date prepared",
+            purchase_date = st.date_input(
+                "Purchase date (optional)",
                 value=None,
                 max_value=date.today(),
                 format="MM/DD/YYYY",
-                key="storage_checker_prepared_date",
+                key="storage_checker_purchase_date",
             )
 
-        preparation_state = st.selectbox(
-            "Preparation state",
-            options=["", "WHOLE", "CUT", "RAW", "COOKED"],
-            format_func=lambda value: {
-                "": "Not specified",
-                "WHOLE": "Whole",
-                "CUT": "Cut",
-                "RAW": "Raw",
-                "COOKED": "Cooked",
-            }[value],
-            key="storage_checker_preparation_state",
-        )
-
-        package_state = st.selectbox(
-            "Package state",
-            options=["", "UNOPENED", "OPENED"],
-            format_func=lambda value: {
-                "": "Not specified / not applicable",
-                "UNOPENED": "Unopened",
-                "OPENED": "Opened",
-            }[value],
-            key="storage_checker_package_state",
-        )
-
-        opened_date = None
-
-        if package_state == "OPENED":
-            opened_date = st.date_input(
-                "Date opened",
-                value=None,
-                max_value=date.today(),
-                format="MM/DD/YYYY",
-                key="storage_checker_opened_date",
+            food_classification = st.selectbox(
+                "Food classification",
+                options=["", "REGULAR", "COOKED"],
+                format_func=lambda value: {
+                    "": "Not specified",
+                    "REGULAR": "Regular ingredient",
+                    "COOKED": "Cooked food / leftovers",
+                }[value],
+                key="storage_checker_food_classification",
             )
+
+            prepared_date = None
+
+            if food_classification == "COOKED":
+                prepared_date = st.date_input(
+                    "Date prepared",
+                    value=None,
+                    max_value=date.today(),
+                    format="MM/DD/YYYY",
+                    key="storage_checker_prepared_date",
+                )
+
+        with storage_right:
+            storage_location = st.selectbox(
+                "Storage location",
+                options=["", "REFRIGERATOR", "FREEZER", "PANTRY"],
+                format_func=lambda value: {
+                    "": "Not specified",
+                    "REFRIGERATOR": "Refrigerator",
+                    "FREEZER": "Freezer",
+                    "PANTRY": "Pantry / room temperature",
+                }[value],
+                key="storage_checker_location",
+            )
+
+            preparation_state = st.selectbox(
+                "Preparation state",
+                options=["", "WHOLE", "CUT", "RAW", "COOKED"],
+                format_func=lambda value: {
+                    "": "Not specified",
+                    "WHOLE": "Whole",
+                    "CUT": "Cut",
+                    "RAW": "Raw",
+                    "COOKED": "Cooked",
+                }[value],
+                key="storage_checker_preparation_state",
+            )
+
+            package_state = st.selectbox(
+                "Package state",
+                options=["", "UNOPENED", "OPENED"],
+                format_func=lambda value: {
+                    "": "Not specified / not applicable",
+                    "UNOPENED": "Unopened",
+                    "OPENED": "Opened",
+                }[value],
+                key="storage_checker_package_state",
+            )
+
+            opened_date = None
+
+            if package_state == "OPENED":
+                opened_date = st.date_input(
+                    "Date opened",
+                    value=None,
+                    max_value=date.today(),
+                    format="MM/DD/YYYY",
+                    key="storage_checker_opened_date",
+                )
 
         thawed_date = st.date_input(
             "Date thawed (optional)",
@@ -2838,17 +2911,56 @@ if selected_page == "🧊 Food Safety":
                     )
 
 if selected_page == "🍳 Recipes":
-    st.header("🍳 Recipe Recommendations")
+    st.header("🍳 What's cooking today?")
     st.caption(
-        "Explore recipe ideas based on your pantry ingredients "
-        "and review their recommendation status."
+        "Turn the ingredients you already have into something delicious."
     )
+
+    with st.container(border=True, key="recipes_welcome"):
+        st.subheader("🍲 Your next meal starts here!")
+        st.write(
+            "Discover new recipes, make the most of your pantry, "
+            "and give forgotten ingredients a second chance."
+        )
+        st.caption("Less waste. More delicious possibilities.")
+
+    matching_column, priority_column, safety_column = st.columns(
+        3, gap="medium"
+    )
+
+    with matching_column:
+        with st.container(border=True, key="recipes_matching"):
+            st.markdown("**🥕 Pantry Matching**")
+            st.caption(
+                "Discover recipes using ingredients you already have."
+            )
+
+    with priority_column:
+        with st.container(border=True, key="recipes_priority"):
+            st.markdown("**🌿 Use Food Sooner**")
+            st.caption(
+                "Prioritize eligible ingredients with use-soon reminders."
+            )
+
+    with safety_column:
+        with st.container(border=True, key="recipes_safety"):
+            st.markdown("**🧊 Recall-Aware Recommendations**")
+            st.caption(
+                "Exclude pantry batches that do not meet "
+                "recommendation eligibility requirements."
+            )
+
+    with st.container(border=True, key="recipes_mochi_tip"):
+        st.markdown("**🍡 Mochi's Tip**")
+        st.write(
+            "A higher ingredient match means you already have more "
+            "of the ingredients listed for a recipe. Always check "
+            "the full ingredient list and required quantities "
+            "before cooking!"
+        )
 
     st.divider()
-
-    st.write(
-        "Discover recipe ideas using ingredients already in your pantry."
-    )
+    st.subheader("🔎 Discover your next meal")
 
     pantry_items = load_user_pantry(
         st.session_state.supabase_client
@@ -3480,37 +3592,46 @@ if selected_page == "🍡 Mochi AI":
     left_panel, right_panel = st.columns([1, 2.3], gap="large")
 
     with left_panel:
-        st.image(
-            PROJECT_ROOT / "assets" / "mochi_avatar_transparent.png",
-            width=220
-        )
+        with st.container(border=True, key="mochi_profile"):
+            st.image(
+                PROJECT_ROOT / "assets" / "mochi_avatar_transparent.png",
+                width=220
+            )
 
-        st.subheader("Meet Mochi 🍡")
-        st.write(
-            "Your friendly kitchen companion! "
-            "I'm here to help with recipes, food storage, "
-            "and making the most of your pantry."
-        )
+            st.subheader("Meet Mochi 🍡")
+            st.write(
+                "Your friendly kitchen companion! "
+                "I'm here to help with recipes, food storage, "
+                "and making the most of your pantry."
+            )
 
-        st.divider()
-        st.markdown("**✨ Try asking me...**")
-        st.markdown(
-            "- What's in my pantry?\n"
-            "- What can I cook with my ingredients?\n"
-            "- How should I store strawberries?\n"
-            "- I bought 3 apples."
-        )
-        st.caption(
-            "Mochi asks for your confirmation before "
-            "adding items to your pantry."
-        )
+            st.caption("A little help. A little inspiration. 💜")
+
+        with st.container(border=True, key="mochi_suggestions"):
+            st.markdown("**✨ Try asking me...**")
+
+            st.markdown(
+                "🥕 What's in my pantry?\n\n"
+                "🍳 What can I cook with my ingredients?\n\n"
+                "🧊 How should I store strawberries?\n\n"
+                "🍎 I bought 3 apples."
+            )
+
+            st.caption(
+                "Mochi asks for your confirmation before "
+                "adding items to your pantry."
+            )
 
    
     with right_panel:
         st.subheader("💬 Mochi Chat")
         st.caption("Your kitchen companion is ready to help!")
 
-        with st.container(height=750, border=True):
+        with st.container(
+            height=750,
+            border=True,
+            key="mochi_chat_panel"
+        ):
             render_mochi_chat()
 
 
