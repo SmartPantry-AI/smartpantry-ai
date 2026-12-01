@@ -6,6 +6,7 @@ from modules.recipe_recommender import (
     convert_spoonacular_recipe,
     rank_spoonacular_recipes,
     fetch_spoonacular_recipes,
+    fetch_spoonacular_recipe_details,
     filter_recipes_by_recall_status,
     rank_recall_checked_recipes,
     suggest_verified_recipe_alternatives,
@@ -19,12 +20,15 @@ from modules.recipe_recommender import (
     filter_pantry_by_recipe_eligibility,
     calculate_recipe_expiration_score,
     calculate_total_expiration_points,
+    convert_spoonacular_recipe_details,
 )
 
 from modules.pantry_manager import PantryManager
 from datetime import date
 
 import pytest
+from unittest.mock import patch
+
 import requests
 
 
@@ -148,7 +152,9 @@ def test_spoonacular_conversion():
             "spinach",
             "rice",
             "garlic"
-        ]
+        ],
+        "id": None,
+        "image": None,
     }
 
 def test_spoonacular_ranking_integration():
@@ -2429,4 +2435,230 @@ def test_recipe_alias_cannot_bypass_recall_exclusion():
         "Rice Bowl"
     ]
 
+
+def test_recipe_metadata_preserved_after_ranking():
+    spoonacular_recipe = {
+        "id": 12345,
+        "title": "Chicken Rice Bowl",
+        "image": "https://example.com/chicken-rice.jpg",
+        "usedIngredients": [
+            {"name": "chicken breast"},
+            {"name": "rice"},
+        ],
+        "missedIngredients": [
+            {"name": "garlic"},
+        ],
+    }
+
+    pantry = [
+        {"name": "chicken breast"},
+        {"name": "rice"},
+    ]
+
+    converted_recipe = convert_spoonacular_recipe(
+        spoonacular_recipe
+    )
+
+    ranked_recipes = rank_recipes(
+        [converted_recipe],
+        pantry,
+        pantry_weight=0.60,
+        expiration_weight=0.40,
+    )
+
+    result = ranked_recipes[0]
+
+    assert result["id"] == 12345
+    assert result["image"] == spoonacular_recipe["image"]
+    assert result["available_count"] == 2
+    assert result["missing_count"] == 1
+    assert round(result["pantry_coverage"], 2) == 66.67
+    assert round(result["score"], 2) == 40.00
+
+def test_fetch_spoonacular_recipe_details():
+    recipe_data = {
+        "id": 12345,
+        "title": "Chicken Rice Bowl",
+        "readyInMinutes": 30,
+        "servings": 2,
+        "extendedIngredients": [
+            {"original": "1 cup rice"},
+            {"original": "2 chicken breasts"},
+        ],
+        "analyzedInstructions": [
+            {
+                "steps": [
+                    {
+                        "number": 1,
+                        "step": "Cook the rice.",
+                    },
+                    {
+                        "number": 2,
+                        "step": "Cook the chicken.",
+                    },
+                ]
+            }
+        ],
+        "sourceUrl": "https://example.com/chicken-rice",
+    }
+
+    with patch(
+        "modules.recipe_recommender.requests.get"
+    ) as mock_get:
+
+        mock_response = mock_get.return_value
+        mock_response.json.return_value = recipe_data
+
+        result = fetch_spoonacular_recipe_details(12345)
+
+        assert result == recipe_data
+
+        mock_get.assert_called_once()
+
+        assert mock_get.call_args.args[0] == (
+            "https://api.spoonacular.com/recipes/"
+            "12345/information"
+        )
+
+        assert mock_get.call_args.kwargs["timeout"] == 10
+
+        assert (
+            mock_get.call_args.kwargs["params"]["includeNutrition"]
+            is False
+        )
+
+        mock_response.raise_for_status.assert_called_once()
+
+def test_fetch_spoonacular_recipe_details_invalid_response():
+    with patch(
+        "modules.recipe_recommender.requests.get"
+    ) as mock_get:
+
+        mock_get.return_value.json.return_value = []
+
+        with pytest.raises(
+            ValueError,
+            match="expected a recipe information dictionary"
+        ):
+            fetch_spoonacular_recipe_details(12345)
+
+def test_fetch_spoonacular_recipe_details_invalid_id():
+    with patch(
+        "modules.recipe_recommender.requests.get"
+    ) as mock_get:
+
+        with pytest.raises(
+            ValueError,
+            match="A valid recipe ID is required"
+        ):
+            fetch_spoonacular_recipe_details(None)
+
+        mock_get.assert_not_called()
+
+def test_convert_spoonacular_recipe_details():
+    """Verify detailed ingredients are preserved for eligibility checks."""
+
+    details = {
+        "id": 12345,
+        "title": "Test Vegetable Rice Bowl",
+        "image": "https://example.com/recipe.jpg",
+        "extendedIngredients": [
+            {"name": "rice", "original": "1 cup rice"},
+            {"name": "garlic", "original": "2 cloves garlic"},
+            {"name": "spinach", "original": "1 cup spinach"},
+        ],
+    }
+
+    result = convert_spoonacular_recipe_details(details)
+
+    assert result == {
+        "name": "Test Vegetable Rice Bowl",
+        "ingredients": ["rice", "garlic", "spinach"],
+        "id": 12345,
+        "image": "https://example.com/recipe.jpg",
+    }
+
+
+def test_convert_spoonacular_recipe_details_missing_ingredients():
+    """Reject recipes without complete ingredient information."""
+
+    details = {
+        "id": 12345,
+        "title": "Test Rice Bowl",
+        "extendedIngredients": [],
+    }
+
+    with pytest.raises(ValueError):
+        convert_spoonacular_recipe_details(details)
+
+
+def test_convert_spoonacular_recipe_details_invalid_ingredient():
+    """Reject ingredients without a usable name."""
+
+    details = {
+        "id": 12345,
+        "title": "Test Rice Bowl",
+        "extendedIngredients": [
+            {"name": "rice"},
+            {"name": ""},
+        ],
+    }
+
+    with pytest.raises(ValueError):
+        convert_spoonacular_recipe_details(details)
+
+def test_detailed_recipe_recall_eligibility():
+    """Reject detailed recipes containing excluded pantry ingredients."""
+
+    pantry = [
+        {"name": "Rice"},
+        {"name": "Spinach"},
+    ]
+
+    recall_results = {
+        "rice": {
+            "status": "NO_MATCH",
+            "check_status": "INCOMPLETE",
+        },
+        "spinach": {
+            "status": "POSSIBLE_MATCH",
+            "check_status": "INCOMPLETE",
+        },
+    }
+
+    details = {
+        "id": 12345,
+        "title": "Test Rice Bowl",
+        "extendedIngredients": [
+            {"name": "rice"},
+            {"name": "garlic"},
+        ],
+    }
+
+    converted_recipe = convert_spoonacular_recipe_details(details)
+
+    eligible_recipes = filter_recipes_by_recall_status(
+        [converted_recipe],
+        pantry,
+        recall_results,
+        acknowledge_incomplete=True,
+    )
+
+    assert eligible_recipes == [converted_recipe]
+
+    # Simulate an additional ingredient in the detailed response
+    details["extendedIngredients"].append(
+        {"name": "baby spinach"}
+    )
+
+    converted_recipe = convert_spoonacular_recipe_details(details)
+
+    eligible_recipes = filter_recipes_by_recall_status(
+        [converted_recipe],
+        pantry,
+        recall_results,
+        acknowledge_incomplete=True,
+    )
+
+    assert eligible_recipes == []
 

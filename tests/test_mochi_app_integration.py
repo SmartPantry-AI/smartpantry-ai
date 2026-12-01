@@ -1,6 +1,7 @@
 from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+import pytest
 
 from streamlit.testing.v1 import AppTest
 
@@ -395,3 +396,73 @@ def test_mochi_handles_pantry_retrieval_failure():
 
         mock_ai.assert_not_called()
 
+@pytest.mark.parametrize(
+    "message, ingredient, quantity, unit",
+    [
+        ("I bought 3 apples today", "apples", 3, "item"),
+        ("I just bought 2 tomatoes", "tomatoes", 2, "item"),
+        ("I purchased 1 bag of rice", "rice", 1, "bag"),
+        ("Add 3 apples to my pantry", "apples", 3, "item"),
+    ],
+)
+def test_mochi_natural_language_pantry_addition(
+    message, ingredient, quantity, unit
+):
+    pantry_items = build_test_pantry()
+    client = build_mock_supabase_client()
+
+    command = {
+        "action": "add",
+        "ingredient": ingredient,
+        "quantity": quantity,
+        "unit": unit,
+    }
+
+    with (
+        patch(
+            "modules.supabase_client.get_supabase_client",
+            return_value=client,
+        ),
+        patch(
+            "modules.supabase_pantry.load_user_pantry",
+            return_value=pantry_items,
+        ),
+        patch(
+            "modules.ai_assistant.interpret_pantry_request",
+            return_value=command,
+        ) as mock_interpret,
+        patch(
+            "modules.ai_assistant.ask_ai"
+        ) as mock_ai,
+        patch(
+            "modules.ai_assistant.handle_supabase_pantry_command"
+        ) as mock_save,
+    ):
+        app = build_mochi_app(client)
+        app.run()
+
+        assert not app.exception
+
+        app.chat_input(
+            key="mochi_shared_chat"
+        ).set_value(message).run()
+
+        assert not app.exception
+
+        mock_interpret.assert_called_once_with(message)
+
+        assert (
+            app.session_state["mochi_pending_pantry_command"]
+            == command
+        )
+
+        assert app.button(
+            key="mochi_confirm_add"
+        ).label == "✅ Confirm Add"
+
+        assert app.button(
+            key="mochi_cancel_add"
+        ).label == "Cancel"
+
+        mock_ai.assert_not_called()
+        mock_save.assert_not_called()

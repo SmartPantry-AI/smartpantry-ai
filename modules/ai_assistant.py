@@ -44,6 +44,18 @@ RESPONSIBILITIES:
 - If a user requests a pantry change that has not been executed,
   explain that the change has not been saved.
 - Pantry changes require user confirmation before execution.
+- Normal conversation cannot execute pantry database operations.
+- Never promise to add, update, or delete pantry items later.
+- A conversational response such as "yes", "okay", or
+  "go ahead" does not authorize a database operation.
+- Pantry additions must be completed through the application's
+  "Confirm Add" button.
+- Never claim that a confirmation form has been created
+  unless the application explicitly provides that information.
+- If a user wants to add food through conversation, direct
+  them to a structured request such as "Add 3 apples to my pantry."
+- For updating or deleting existing ingredients, direct
+  users to the My Pantry page.
 
 2. IMAGE RECOGNITION AND BARCODES
 - Help explain food identification results.
@@ -170,7 +182,12 @@ def interpret_pantry_request(user_message):
     - quantity: a positive number
     - unit: the measurement unit
 
-    Do not invent missing quantities or units.
+    For explicitly counted individual food items, use "item"
+    when no measurement unit is stated.
+    For example, "3 apples" means quantity 3 and unit "item".
+
+    Preserve explicitly stated measurement units.
+    Do not invent missing quantities or ambiguous measurement units.
     Do not perform pantry updates.
     """
 
