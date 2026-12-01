@@ -653,6 +653,14 @@ def render_mochi_chat():
                 "mochi, could you add ",
                 "mochi can you add ",
                 "mochi could you add ",
+                "i bought ",
+                "i just bought ",
+                "i purchased ",
+                "i just purchased ",
+                "mochi, i bought ",
+                "mochi i bought ",
+                "mochi, i purchased ",
+                "mochi i purchased ",
             ))
         )
 
