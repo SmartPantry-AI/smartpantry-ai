@@ -14,9 +14,9 @@ Developed as a collaborative Applied AI & Robotics capstone project at Houston C
 
 > **Project Status:** Phase 5 | Advanced Integration, Food Safety, Testing, and User Experience Refinement
 >
-> **Development Stage:** Functional, integrated prototype undergoing final validation.
+> **Development Stage:** Functional, integrated prototype with completed Phase 5 automated testing and visual validation, ready for capstone presentation.
 >
-> **Automated Testing:** 467 tests passed, 3 subtests passed, zero failures in the latest development test run.
+> **Automated Testing:** 471 tests passed, 3 subtests passed, zero failures in the latest development test run.
 
 ---
 
@@ -148,7 +148,8 @@ Mochi provides conversational assistance through a dedicated interface and the H
 
 **Supported capabilities:**
 
-- Interpret supported natural-language pantry addition requests.
+- Interpret supported natural-language pantry addition requests and conversational purchase statements, such as "I bought 3 apples today."
+- Recognize explicitly counted food items without requiring users to specify a measurement unit.
 - Extract ingredient names, quantities, and measurement units.
 - Request user confirmation before modifying pantry inventory.
 - Retrieve and display saved pantry inventory.
@@ -261,9 +262,15 @@ An earlier SQLite implementation is retained for development and testing. Supaba
 
 Phase 5 development emphasizes reliability, responsible AI integration, and a cohesive user experience.
 
-- Consistent application theme and visual identity.
-- Improved navigation and feature organization.
-- Ingredient-specific visual indicators.
+- Consistent visual identity across all six application pages.
+- Custom pastel color palette with forest-green navigation and cream backgrounds.
+- DynaPuff typography for headings and Nunito for readable body text, sourced through Google Fonts.
+- Rounded cards, buttons, forms, and information panels.
+- Improved navigation, visual hierarchy, and feature organization.
+- Ingredient-specific icons and color-coded interface components.
+- Guided food scanning workflow: Capture → Identify → Verify → Save.
+- Contextual Mochi tips throughout supported application workflows.
+- Improved pantry organization, storage forms, recipe presentation, and conversational interface.
 - User confirmation before supported AI-driven pantry additions.
 - Error handling for external service failures.
 - Transparent communication of unavailable information.
@@ -281,13 +288,15 @@ SmartPantry AI has undergone continuous testing throughout its development, incl
 
 | Metric | Result |
 |---|---:|
-| Automated tests passed | 467 |
+| Automated tests passed | 471 |
 | Subtests passed | 3 |
 | Failed tests | 0 |
 | Latest regression test date | November 30, 2026 |
 | Tested Python environments | Python 3.12.10 and 3.14.3 |
 
-The latest regression suite completed successfully following the Home dashboard and Mochi AI interface refinements.
+The final Phase 5 regression suite completed successfully following the natural-language pantry addition improvements, interface refinements across all six application pages, and implementation of the DynaPuff and Nunito typography system.
+
+All 471 automated tests and 3 subtests passed with zero failures.
 
 ### Testing Methodology
 
@@ -387,7 +396,9 @@ Mocked external service tests are designed to reduce unnecessary live API usage.
 
 SmartPantry AI remains a functional, integrated prototype. Automated testing provides evidence of verified behavior within defined test scenarios but does not guarantee universal accuracy, complete food safety coverage, or production readiness.
 
-Final live visual verification of the latest Home dashboard and Mochi AI interface refinements is pending.
+Final local visual verification was completed across all six application pages: Home, My Pantry, Scan Food, Food Safety, Recipes, and Mochi AI.
+
+The final interface, navigation, typography, and visual consistency were reviewed successfully. Verification of the updated hosted application will follow the final merge into the main branch.
 
 ---
 
@@ -543,6 +554,9 @@ Individual research, development, testing, documentation, and conceptual contrib
 | Python | Core application development, backend logic, and data processing |
 | Streamlit | Interactive web application and user interface |
 | CSS | Custom application styling and visual refinement |
+| [DynaPuff](https://fonts.google.com/specimen/DynaPuff) | Decorative headings and brand typography |
+| [Nunito](https://fonts.google.com/specimen/Nunito) | Readable body text and interface typography |
+| Google Fonts | Open-source font delivery and typography integration |
 | Supabase | Cloud infrastructure, user authentication, and persistent pantry management |
 | PostgreSQL | Relational database storage |
 | SQLite | Earlier local database implementation retained for development and testing |
@@ -791,7 +805,7 @@ Use these commands in a dedicated test terminal without existing live credential
 ### Latest Verified Test Results
 
 ```text
-467 passed, 3 subtests passed
+471 passed, 3 subtests passed
 ```
 
 Automated testing should be completed before merging feature branches or conducting additional live API validation.
@@ -963,6 +977,19 @@ The [Test Results Directory](tests/results/) contains documented evaluations, te
 - [Streamlit Application Test Results](tests/results/streamlit_app_test_results.md)
 
 These resources preserve the development process, research findings, observed results, implementation decisions, and known limitations of SmartPantry AI.
+
+
+## Licensing and Third-Party Attribution
+
+SmartPantry AI incorporates external datasets, APIs, software libraries, and visual resources governed by their respective licenses and service agreements.
+
+Detailed source attribution, identified licensing conditions, implementation considerations, and outstanding review requirements are documented in:
+
+- [Third-Party Notices and Attribution](THIRD_PARTY_NOTICES.md)
+
+Public repository access does not constitute a general open-source license for original SmartPantry AI project materials.
+
+Additional licensing, intellectual property, privacy, and commercial deployment reviews are planned before commercial release.
 
 ---
 

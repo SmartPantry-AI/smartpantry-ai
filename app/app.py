@@ -1945,7 +1945,9 @@ if selected_page == "📷 Scan Food":
                         st.write("Barcode:", product.get("barcode"))
                         st.write("Quantity:", product.get("quantity"))
                         st.caption(
-                            "Product information comes from Open Food Facts. "
+                            "Product data provided by [Open Food Facts](https://world.openfoodfacts.org/) "
+                            "contributors under the [Open Database License (ODbL)]"
+                            "(https://opendatacommons.org/licenses/odbl/1-0/). "
                             "Review the details before adding anything to your pantry."
                         )
 
@@ -1960,6 +1962,13 @@ if selected_page == "📷 Scan Food":
 
         if product_to_confirm:
             st.markdown("#### Confirm Product")
+
+            st.caption(
+                "Product information provided by "
+                "[Open Food Facts](https://world.openfoodfacts.org/) "
+                "contributors under the [ODbL 1.0 license]"
+                "(https://opendatacommons.org/licenses/odbl/1-0/)."
+            )
 
             confirmed_name = st.text_input(
                 "Product name",
@@ -3548,6 +3557,11 @@ if selected_page == "🍳 Recipes":
                                     license_name = details.get("license")
 
                                     st.caption(f"Recipe source: {source_name}")
+
+                                    st.caption(
+                                        "Recipe data retrieved through the "
+                                        "[Spoonacular Food API](https://spoonacular.com/food-api)."
+                                    )
 
                                     if license_name:
                                         st.caption(f"License: {license_name}")
